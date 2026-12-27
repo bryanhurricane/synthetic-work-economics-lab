@@ -2546,6 +2546,7 @@ def _overview(st, workspaces: list[str]) -> None:
     st.markdown("An interactive research laboratory for investigating the economics of dependable human–AI workflows.")
     st.write("Generating an output is not the same as completing useful work. Verification, correction, computational resources, human judgment, and operational risk all influence whether delegation creates economic value.")
     st.write("This laboratory explores those relationships through deterministic economic calculations, synthetic invoice-processing workflows, local language models, and inspectable assurance mechanisms. It investigates when delegation produces dependable and economically valuable outcomes; it does not assume that automation is inherently more economical.")
+    st.info("The laboratory incorporates behavioral assurance principles developed through Dokimasia, an experimental framework for examining agent behavior within defined operational boundaries. Here, those principles appear as bounded execution, deterministic verification, source grounding, preserved evidence, and human decision authority. Familiarity with Dokimasia is not required to use this laboratory.")
 
     questions = st.columns(2)
     with questions[0].container(border=True):
@@ -2638,7 +2639,12 @@ def _overview(st, workspaces: list[str]) -> None:
     st.caption("This laboratory investigates dependable delegation. It does not prescribe enterprise staffing reductions.")
 
     with st.expander("Further reading"):
-        st.markdown("- [Beyond the 40-Hour Workweek](https://www.linkedin.com/pulse/beyond-40-hour-workweek-bryan-hill-as0ie/)\n- [Trust Infrastructure](https://www.linkedin.com/pulse/trust-infrastructure-preserving-operational-legitimacy-bryan-hill-mpize/)\n- [Behavioral Integrity](https://www.linkedin.com/pulse/behavioral-integrity-governing-agents-learn-bryan-hill-yiaze/)\n- [From AI Capability to Organizational Practice](https://www.linkedin.com/pulse/from-ai-capability-organizational-practice-bryan-hill-nlpoe/)\n- [We're Preparing AI to Defend Us. Who's Preparing the People Supervising It?](https://www.linkedin.com/pulse/were-preparing-ai-defend-us-whos-people-supervising-bryan-hill-frnle/)")
+        st.markdown("""- **[Beyond the 40-Hour Workweek](https://www.linkedin.com/pulse/beyond-40-hour-workweek-bryan-hill-as0ie/)** — Explores time, compute, and attention in the economics of human and synthetic work.
+- **[Trust Infrastructure: Preserving Operational Legitimacy in the Agent-Mediated Economy](https://www.linkedin.com/pulse/trust-infrastructure-preserving-operational-legitimacy-bryan-hill-mpize/)** — Examines delegated authority, operational legitimacy, and accountability.
+- **[Behavioral Integrity: Governing Agents That Learn](https://www.linkedin.com/pulse/behavioral-integrity-governing-agents-learn-bryan-hill-yiaze/)** — Introduces behavioral boundaries for agents whose context and experience change.
+- **[From AI Capability to Organizational Practice](https://www.linkedin.com/pulse/from-ai-capability-organizational-practice-bryan-hill-nlpoe/)** — Considers how individual AI use can become repeatable organizational practice.
+- **[We’re Preparing AI to Defend Us. Who’s Preparing the People Supervising It?](https://www.linkedin.com/pulse/were-preparing-ai-defend-us-whos-people-supervising-bryan-hill-frnle/)** — Discusses workforce readiness and accountability for supervising agentic systems.
+- **[Picture It: Four Golden Girls, One Checkbook](https://www.linkedin.com/pulse/picture-four-golden-girls-one-checkbook-bryan-hill-3aiae/)** — An accessible introduction to delegated authority, behavioral assurance, and accountability through a familiar household analogy.""")
 
 
 def _render_frozen_configuration_review(st, record, coordinator: EvaluationCoordinator) -> None:
@@ -2907,7 +2913,7 @@ def _render_evaluation_workspace(st) -> None:
         st.info("Formal freeze is available only after all researcher decisions, lock verification, observed model identity, and configuration prerequisites pass. No decisions are approved by the development fixture path.")
     elif record.stage == LifecycleStage.FROZEN.value:
         st.markdown("#### Authorized recipe generation")
-        st.warning("Only load an independently authored and approved recipe file from protected researcher custody. This control has not been used during Handoff 3B.")
+        st.warning("Only load an independently authored and approved recipe file from protected researcher custody. No recipe file has been loaded through this control in the current development state.")
         recipe_path = st.text_input("Researcher-supplied recipe file path", value=os.environ.get("SWE_EVALUATION_RECIPE_FILE", ""), key=f"evaluation-recipe-path-{record.run_id}")
         actor = st.text_input("Researcher identity for population generation", key=f"evaluation-generation-actor-{record.run_id}")
         expected = f"GENERATE POPULATION {record.run_id}"

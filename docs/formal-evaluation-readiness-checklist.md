@@ -1,6 +1,6 @@
 # Formal evaluation readiness checklist
 
-**Status: Handoff 3A-R2 implementation candidate; independent acceptance and researcher decisions are still required.** The lifecycle UI exposes coordinator-validated formal transitions, but no formal transition was exercised in this handoff. The isolated development-fixture route and separately feature-gated local Ollama route remain software-validation paths. No formal seed, population, answer key, or commitment was created in this handoff.
+**Status: Pre-release software candidate; independent acceptance and researcher decisions are still required.** The lifecycle UI exposes coordinator-validated formal transitions, but no formal transition was exercised in this maintenance pass. The isolated development-fixture route and separately feature-gated local Ollama route remain software-validation paths. No formal seed, population, answer key, or commitment was created in this maintenance pass.
 
 | Gate | Current status | Evidence / remaining work |
 | --- | --- | --- |

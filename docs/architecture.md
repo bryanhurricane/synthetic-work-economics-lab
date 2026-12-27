@@ -23,4 +23,4 @@ Execution records, event logs, reviewer intervals, and locked decisions are stor
 
 ## Evaluation boundary
 
-Evaluation is locked in this companion. The protocol is documentation of the planned controlled design; it is not an evaluation dataset. The repository contains no evaluation inputs, seeds, assignment manifests, protected answer key, or public commitment.
+The Evaluation workspace exposes coordinator-gated researcher preparation and controlled lifecycle operations. Its existence does not authorize a freeze or research execution. The protocol describes the planned controlled design; it is not an evaluation dataset. This repository contains no formal evaluation inputs, seed, assignment manifest, protected answer key, or public commitment.
