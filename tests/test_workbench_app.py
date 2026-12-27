@@ -60,6 +60,7 @@ class FakeStreamlit:
     def table(self, *args, **kwargs): pass
     def dataframe(self, *args, **kwargs): self.dataframes.append(args)
     def bar_chart(self, *args, **kwargs): self.charts.append((args, kwargs))
+    def altair_chart(self, *args, **kwargs): self.charts.append((args, kwargs))
     def json(self, *args, **kwargs): pass
     def columns(self, count, **kwargs):
         size = count if isinstance(count, int) else len(count)
@@ -73,6 +74,9 @@ class FakeStreamlit:
         self.text_input_defaults.append((label, value))
         return self.widget_values.get(kwargs.get("key"), value)
     def number_input(self, label, value=0, **kwargs):
+        self.labels.append(label)
+        return value
+    def select_slider(self, label, *, options, value, **kwargs):
         self.labels.append(label)
         return value
     def selectbox(self, label, values, **kwargs):
@@ -221,7 +225,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
         with patch.dict("os.environ", {"SWE_PUBLIC_MODE": "1"}):
             app._results(fake)
         self.assertTrue(fake.dataframes)
-        pending_rows = fake.dataframes[-1][0]
+        pending_rows = next(args[0] for args in fake.dataframes if args[0] and "Case" in args[0][0] and "State" in args[0][0])
         self.assertEqual(len(pending_rows), 4)
         self.assertEqual(pending_rows[0]["State"], "Not Started")
         self.assertEqual(pending_rows[0]["Cost status"], "No recorded expenditure")
@@ -929,7 +933,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
         with patch.dict("os.environ", {"SWE_PUBLIC_MODE": "1"}):
             app._results(fake)
         self.assertTrue(fake.dataframes)
-        rendered_rows = fake.dataframes[-1][0]
+        rendered_rows = next(args[0] for args in fake.dataframes if args[0] and "Case" in args[0][0] and "Outcome" in args[0][0])
         self.assertEqual(rendered_rows[0]["Case"], "practice-003")
         self.assertEqual(rendered_rows[0]["Outcome"], "Correctly Escalated")
         self.assertTrue(any(args[0] == "Financial exposure" for args, _ in fake.metrics))
@@ -946,7 +950,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
         fake = FakeStreamlit(session_state={"workflow_sessions": {"test-agent": session}})
         with patch.dict("os.environ", {"SWE_PUBLIC_MODE": "1"}):
             app._results(fake)
-        pending_table = fake.dataframes[-1][0]
+        pending_table = next(args[0] for args in fake.dataframes if args[0] and "Case" in args[0][0] and "State" in args[0][0])
         failed_case = next(row for row in pending_table if row["Case"] == invoice.case_id)
         self.assertEqual(failed_case["State"], "Awaiting Recovery")
         self.assertEqual(failed_case["Known inference cost"], "$0.230000 known; partial")

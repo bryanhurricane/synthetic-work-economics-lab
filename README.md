@@ -46,7 +46,7 @@ Open the local URL printed by Streamlit. Stop the server with **Ctrl+C** in its 
 ## Explore the laboratory
 
 - **Overview** explains the research question, measurement boundaries, and workflow path.
-- **Economics Calculator** includes a published illustrative example, hypothetical workflow scenarios, sensitivity analysis, and read-only recorded-session analysis. Scenario exports are separate from session evidence.
+- **Economics Calculator** includes a published illustrative example, hypothetical workflow scenarios, sensitivity analysis, and read-only recorded-session analysis. Practice and Results also provide session-linked sensitivity views after evidence is available. All scenarios are hypothetical, preserve the recorded baseline, and do not establish assurance, causal effects, or realized savings. Scenario exports are separate from session evidence.
 - **Demonstration** walks through authored synthetic invoices with prerecorded recommendations. It does not make a live model request.
 - **Practice** supports manual review and agent-assisted review. Both use the same source invoices and final Accept/Escalate boundary. A model recommendation is provisional; the human reviewer decides.
 - **Results** reconstructs recorded practice, including attempts, failures, recoveries, active human effort, costs, correctness, exposure, and evidence exports.

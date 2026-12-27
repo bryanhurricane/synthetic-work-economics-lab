@@ -59,7 +59,7 @@ from synthetic_work_economics.ollama import (
 )
 from synthetic_work_economics.providers.base import ExecutionRecord
 from synthetic_work_economics.economics.costs import calculate_labor_cost
-from synthetic_work_economics.economics.workbench import render_economics_calculator
+from synthetic_work_economics.economics.workbench import render_economics_calculator, render_recorded_sensitivity
 from synthetic_work_economics.models import ModelIdentity
 from synthetic_work_economics.experiments.invoice_processing.economics import reconstruct_session_economics
 from synthetic_work_economics.experiments.invoice_processing.evaluation_runtime import ControlledWorkflowRunner, frozen_executor_costing
@@ -1866,6 +1866,11 @@ def _practice_mode(st, invoices, *, mode: str = "practice") -> None:
         st.markdown("#### Agent-assisted review")
         st.caption("The model sees the same source invoice. Its recommendation remains provisional until you submit a human disposition.")
         _agent_case(st, invoice, mode)
+    # Scoring becomes visible only after the case has a submitted disposition.
+    # Keep the panel out of an active review/timer path and never advance a case.
+    if mode == "practice" and case_id in session.completed:
+        snapshot = reconstruct_session_economics(session, load_practice_references(), invoices)
+        render_recorded_sensitivity(st, snapshot, session_id=session.session_id, workspace="practice", session_settings=session.settings)
 
 
 def _format_duration(milliseconds: Decimal) -> str:
@@ -2013,8 +2018,11 @@ def _clear_deleted_session_ui_state(st, session_id: str) -> None:
                 state.pop(key, None)
         if any(str(state.get("active_timer_key", "")).startswith(prefix) for prefix in timer_prefixes):
             state["active_timer_key"] = None
-    for key in ("results-session", "calculator-source-session-id", "calculator-session-select"):
+    for key in ("results-session", "calculator-source-session-id", "calculator-session-select", "calculator-sensitivity-source-session-id", "sensitivity-recorded-context"):
         state.pop(key, None)
+    for key in list(state):
+        if str(key).startswith((f"sensitivity-results-{session_id}-", f"sensitivity-practice-{session_id}-")):
+            state.pop(key, None)
 
 
 def _render_practice_session_manager(st, sessions, *, unreadable_session_ids: list[str] | None = None) -> None:
@@ -2336,6 +2344,8 @@ def _results(st) -> None:
                     scenario_total += item.model_execution_duration_ms / Decimal("1000") * scenario_compute
         scenario_ratio = f"${scenario_total / Decimal(scenario_correct):.4f}" if scenario_complete and scenario_correct else ("Undefined: no correct dispositions" if scenario_correct == 0 else "Unknown")
         st.write(f"Illustrative scenario workflow cost: {'$' + format(scenario_total, '.4f') if scenario_complete else 'Unknown'} · Cost per correctly dispositioned case: {scenario_ratio}. This is a what-if calculation, not a measured or recorded result.")
+    snapshot = reconstruct_session_economics(session, refs, invoices)
+    render_recorded_sensitivity(st, snapshot, session_id=session.session_id, workspace="results", session_settings=session.settings)
     if not _public_mode():
         selected_path = _store().root / f"{session.session_id}.json"
         if selected_path.exists():

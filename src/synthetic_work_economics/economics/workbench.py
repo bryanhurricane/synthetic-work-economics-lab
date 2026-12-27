@@ -3,19 +3,34 @@
 from __future__ import annotations
 
 import json
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable, Iterable
 
 from .calculator import article_scenario, hypothetical_export
 from .compare import compare_workflows
 from .costs import calculate_duration_cost, calculate_labor_cost
 from .outcomes import cost_per_count
-from .sensitivity import sweep_accepted_counts, sweep_exception_rate, sweep_review_minutes
+from .sensitivity import (
+    acceptance_review_sensitivity, sweep_accepted_counts, sweep_exception_rate,
+    sweep_review_minutes, two_way_acceptance_review_sensitivity,
+)
 from ..experiments.invoice_processing.economics import reconstruct_session_economics
 from ..models import ModelCostProfile, ModelIdentity, OutcomeRecord, WorkflowScenario
 
 
 def render_economics_calculator(st, sessions: Iterable[Any], references, invoices, *, session_label: Callable, duration_label: Callable, money_label: Callable) -> None:
+    prefill = st.session_state.pop("calculator-sensitivity-prefill", None)
+    if isinstance(prefill, dict):
+        st.session_state["sensitivity-generated"] = prefill["generated_outputs"]
+        st.session_state["sensitivity-fixed-cost"] = float(prefill["fixed_expenditure"])
+        st.session_state["sensitivity-baseline-rate"] = int((prefill["baseline_rate"] * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        st.session_state["sensitivity-baseline-review"] = float(prefill["review_expenditure"])
+        st.session_state["sensitivity-selected-rate"] = f"{prefill['baseline_rate'] * Decimal('100'):.0f}%"
+        st.session_state["sensitivity-selected-review"] = f"${prefill['review_expenditure']:.0f}"
+        st.session_state["sensitivity-recorded-context"] = prefill["source_label"]
+        st.session_state["calculator-source-session-id"] = prefill["source_session_id"]
+        st.session_state["calculator-sensitivity-source-session-id"] = prefill["source_session_id"]
+        st.session_state.pop("calculator-session-select", None)
     st.subheader("Economics Calculator")
     st.caption("Explore how time, compute, and human attention contribute to dependable work. Scenarios are analysis only and never change practice records.")
     nav = st.columns(2)
@@ -35,6 +50,225 @@ def render_economics_calculator(st, sessions: Iterable[Any], references, invoice
         _hypothetical(st)
     else:
         _recorded(st, list(sessions), references, invoices, session_label, duration_label, money_label)
+    _two_way_sensitivity(st, published_example=mode == "Published example", recorded_session=mode == "Recorded practice session")
+
+
+def render_sensitivity_heatmap(
+    st, *, key_prefix: str, generated_outputs: int, fixed_expenditure: Decimal,
+    baseline_rate: Decimal, baseline_review_expenditure: Decimal,
+    rate_axis_label: str = "Acceptance rate",
+    review_axis_label: str = "Total human review expenditure (USD)",
+    selected_review_label: str = "Human review expenditure",
+    baseline_review_label: str = "Baseline review expenditure",
+    outcome_label: str = "Accepted outcomes",
+    baseline_outcome_label: str = "Baseline accepted outcomes",
+    selected_cost_label: str = "Cost per accepted outcome",
+    baseline_cost_label: str = "Baseline cost / accepted",
+    reset_to_baseline: bool = False,
+) -> dict[str, Any]:
+    """Shared heatmap and scenario presentation for calculator and evidence views."""
+    selected_rate_key = f"{key_prefix}-selected-rate"
+    selected_review_key = f"{key_prefix}-selected-review"
+    if reset_to_baseline and st.button("Reset to recorded baseline", key=f"{key_prefix}-reset"):
+        st.session_state.pop(selected_rate_key, None)
+        st.session_state.pop(selected_review_key, None)
+
+    acceptance_rates = tuple(sorted({*(Decimal(value) / Decimal("100") for value in (20, 40, 60, 80, 100)), baseline_rate}))
+    review_levels = tuple(sorted({*(Decimal(value) for value in (0, 20, 40, 60, 80)), baseline_review_expenditure}))
+    matrix = two_way_acceptance_review_sensitivity(
+        generated_outputs=generated_outputs, fixed_non_review_expenditure=fixed_expenditure,
+        acceptance_rates=acceptance_rates, human_review_expenditures=review_levels,
+    )
+    def format_rate(value: Decimal) -> str:
+        percent = value * Decimal("100")
+        return f"{percent:.0f}%" if percent == percent.to_integral_value() else f"{percent:.2f}%"
+    rate_labels = [format_rate(value) for value in acceptance_rates]
+    format_review = lambda value: f"${value:.0f}" if value == value.to_integral_value() else f"${value:.2f}"
+    review_labels = [format_review(value) for value in review_levels]
+    baseline_rate_label = format_rate(baseline_rate)
+    selected_rate_default = st.session_state.get(selected_rate_key, baseline_rate_label)
+    if selected_rate_default not in rate_labels:
+        selected_rate_default = baseline_rate_label
+    selected_review_default = st.session_state.get(selected_review_key, format_review(baseline_review_expenditure))
+    if selected_review_default not in review_labels:
+        selected_review_default = format_review(baseline_review_expenditure)
+    chosen_rate_label = st.select_slider("Heatmap outcome rate", options=rate_labels, value=selected_rate_default, key=selected_rate_key)
+    chosen_review_label = st.select_slider(f"Heatmap {selected_review_label.lower()}", options=review_labels, value=selected_review_default, key=selected_review_key)
+    baseline = acceptance_review_sensitivity(
+        generated_outputs=generated_outputs, fixed_non_review_expenditure=fixed_expenditure,
+        acceptance_rate=baseline_rate, human_review_expenditure=baseline_review_expenditure,
+    )
+    heatmap_data = []
+    for row in matrix:
+        for point in row:
+            heatmap_data.append({
+                "acceptance": format_rate(point.acceptance_rate),
+                "review": format_review(point.human_review_expenditure),
+                "cost": float(point.cost_per_accepted_outcome) if point.cost_per_accepted_outcome is not None else None,
+                "cell": f"${point.cost_per_accepted_outcome:.4f}" if point.cost_per_accepted_outcome is not None else "Unavailable",
+                "outcomes": point.accepted_outcomes,
+                "baseline": point.acceptance_rate == baseline.acceptance_rate and point.human_review_expenditure == baseline.human_review_expenditure,
+            })
+    import altair as alt
+    chart_data = alt.Data(values=heatmap_data)
+    cells = alt.Chart(chart_data).mark_rect().encode(
+        x=alt.X("acceptance:O", sort=rate_labels, title=rate_axis_label),
+        y=alt.Y("review:O", sort=review_labels, title=review_axis_label),
+        color=alt.Color("cost:Q", title="USD per outcome", scale=alt.Scale(scheme="viridis")),
+        stroke=alt.condition("datum.baseline", alt.value("#f59e0b"), alt.value("#ffffff")),
+        strokeWidth=alt.condition("datum.baseline", alt.value(4), alt.value(1)),
+        tooltip=[alt.Tooltip("acceptance:N", title=rate_axis_label), alt.Tooltip("review:N", title=selected_review_label), alt.Tooltip("cell:N", title="USD per outcome"), alt.Tooltip("outcomes:Q", title=outcome_label)],
+    )
+    labels = alt.Chart(chart_data).mark_text(fontSize=12, color="white", stroke="#111827", strokeWidth=0.7).encode(
+        x=alt.X("acceptance:O", sort=rate_labels), y=alt.Y("review:O", sort=review_labels), text="cell:N",
+    )
+    st.altair_chart((cells + labels).properties(height=300), width="stretch")
+    st.caption("Sequential viridis scale: darker cells indicate lower unit cost; brighter cells indicate higher cost. The amber outline marks the exact baseline. Select a row and column to inspect a scenario.")
+    rate_index = rate_labels.index(chosen_rate_label)
+    review_index = review_labels.index(chosen_review_label)
+    selected = matrix[review_index][rate_index]
+    selected_summary = st.columns(5)
+    selected_summary[0].metric(rate_axis_label, chosen_rate_label)
+    selected_summary[1].metric(selected_review_label, chosen_review_label)
+    selected_summary[2].metric(outcome_label, selected.accepted_outcomes)
+    selected_summary[3].metric("Total processing expenditure", f"${selected.total_cost:.2f}")
+    selected_summary[4].metric(selected_cost_label, f"${selected.cost_per_accepted_outcome:.4f}" if selected.cost_per_accepted_outcome is not None else "Unavailable: zero outcomes")
+    baseline_summary = st.columns(5)
+    baseline_summary[0].metric("Baseline outcome rate", baseline_rate_label)
+    baseline_summary[1].metric(baseline_review_label, format_review(baseline_review_expenditure))
+    baseline_summary[2].metric(baseline_outcome_label, baseline.accepted_outcomes)
+    baseline_summary[3].metric("Baseline total expenditure", f"${baseline.total_cost:.2f}")
+    baseline_summary[4].metric(baseline_cost_label, f"${baseline.cost_per_accepted_outcome:.4f}" if baseline.cost_per_accepted_outcome is not None else "Unavailable: zero outcomes")
+    st.caption("All expenditure and unit-cost values are USD.")
+    st.caption("Accepted outcome counts use nearest-integer rounding with exact halves rounded upward. A zero count makes unit cost unavailable, never zero or infinity.")
+    return {"matrix": matrix, "baseline": baseline, "selected": selected, "acceptance_rates": acceptance_rates, "review_levels": review_levels}
+
+
+def render_recorded_sensitivity(st, snapshot: dict[str, Any], *, session_id: str, workspace: str, session_settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Present authoritative session reconstruction plus a separate what-if grid."""
+    complete = bool(snapshot.get("cost_complete"))
+    with st.expander("Economic Sensitivity Analysis", expanded=False):
+        st.caption("Sensitivity analysis explores alternative economic assumptions. These scenarios do not modify the original workflow evidence or establish observed performance under the hypothetical conditions.")
+        st.caption("Practice measurements and Results reference scores are read-only inputs here. Correct escalations count as correct dispositions; approval rates are not correctness rates.")
+        if workspace == "practice" and snapshot.get("completed_dispositions", 0) < snapshot.get("cases_attempted", 0):
+            st.info("Provisional partial-session analysis: some attempted cases are unfinished or have no completed disposition.")
+        elif not complete:
+            st.info("The recorded session is incomplete or its required cost measurements are unavailable. The recorded baseline is preserved; no complete-cost heatmap is inferred.")
+
+        def money(value: Any, *, status: str = "complete") -> str:
+            if value is None:
+                return "Unknown / incomplete"
+            return f"${value:.4f} USD" if status == "complete" else f"${value:.4f} USD known; partial"
+
+        labor_status = "complete" if snapshot.get("measurement_completeness", {}).get("labor_cost") else "partial"
+        inference_status = "complete" if snapshot.get("measurement_completeness", {}).get("inference_cost") else "partial"
+        assumptions = session_settings or {}
+        basis_labels = {"unknown": "Unknown", "illustrative_token_pricing": "Illustrative token pricing", "local_compute_allocation": "Local compute allocation"}
+        baseline_rows = [
+            {"Recorded measure": "Cases attempted", "Value": str(snapshot.get("cases_attempted", "Unknown")), "Source": "Recorded case state"},
+            {"Recorded measure": "Completed dispositions", "Value": str(snapshot.get("completed_dispositions", "Unknown")), "Source": "Recorded decisions"},
+            {"Recorded measure": "Approved invoices", "Value": str(snapshot.get("accepted_count", "Unknown")), "Source": "Recorded dispositions"},
+            {"Recorded measure": "Correctly approved invoices", "Value": str(snapshot.get("correctly_accepted_count", "Unknown")), "Source": "Reference scoring after submission"},
+            {"Recorded measure": "Correctly dispositioned invoices", "Value": str(snapshot.get("correctly_dispositioned_count", "Unknown")), "Source": "Reference scoring; includes correct escalations"},
+            {"Recorded measure": "Recorded active human effort (ms)", "Value": str(snapshot.get("active_human_effort_ms", "Unknown")), "Source": "Recorded event measurements"},
+            {"Recorded measure": "Human labor cost", "Value": money(snapshot.get("known_labor_cost"), status=labor_status), "Source": "Recorded effort and saved hourly rate"},
+            {"Recorded measure": "Saved labor rate", "Value": f"${assumptions['hourly_labor_rate']}/hour" if assumptions.get("hourly_labor_rate") is not None else "Unknown / not configured", "Source": "Session economic assumptions"},
+            {"Recorded measure": "Inference cost", "Value": money(snapshot.get("known_inference_cost"), status=inference_status), "Source": "Recorded attempts and saved costing basis"},
+            {"Recorded measure": "Saved inference costing basis", "Value": basis_labels.get(assumptions.get("inference_cost_basis"), "Unknown / legacy basis unavailable"), "Source": "Session economic assumptions"},
+            {"Recorded measure": "Total workflow cost", "Value": money(snapshot.get("total_workflow_cost")), "Source": "Authoritative session economics reconstruction"},
+            {"Recorded measure": "Cost per approved invoice", "Value": money(snapshot.get("cost_per_accepted")), "Source": "Authoritative session economics reconstruction"},
+            {"Recorded measure": "Cost per correctly approved invoice", "Value": money(snapshot.get("cost_per_correctly_accepted")), "Source": "Authoritative session economics reconstruction"},
+            {"Recorded measure": "Cost per correctly dispositioned invoice", "Value": money(snapshot.get("cost_per_correctly_dispositioned")), "Source": "Authoritative session economics reconstruction"},
+        ]
+        st.dataframe(baseline_rows, hide_index=True, width="stretch")
+        if not complete:
+            st.caption("Known subtotals remain visible above. Missing or partial labor/inference evidence is not treated as zero.")
+            _continue_to_calculator(st, None, key=f"sensitivity-{workspace}-{session_id}-continue")
+            return None
+        denominator = int(snapshot.get("completed_dispositions", 0))
+        if denominator <= 0:
+            st.info("No completed dispositions establish an outcome-rate denominator yet. The heatmap is unavailable; continue in the Economics Calculator for a separate hypothetical scenario.")
+            _continue_to_calculator(st, None, key=f"sensitivity-{workspace}-{session_id}-continue")
+            return None
+        outcomes = {
+            "Approved invoices": (int(snapshot.get("accepted_count", 0)), "Approved invoices", "Approved-invoice rate", "Cost per approved invoice", "Baseline cost / approved"),
+            "Correctly approved invoices": (int(snapshot.get("correctly_accepted_count", 0)), "Correctly approved invoices", "Correct-approval rate (modeled)", "Cost per correctly approved invoice", "Baseline cost / correct approval"),
+            "Correctly dispositioned outcomes": (int(snapshot.get("correctly_dispositioned_count", 0)), "Correctly dispositioned outcomes", "Correct-disposition rate (modeled)", "Cost per correctly dispositioned outcome", "Baseline cost / correct disposition"),
+        }
+        choice_key = f"sensitivity-{workspace}-{session_id}-outcome-measure"
+        choice = st.selectbox("Outcome denominator for sensitivity", list(outcomes), key=choice_key)
+        outcome_count, outcome_label, axis_label, cost_label, baseline_cost_label = outcomes[choice]
+        baseline_rate = Decimal(outcome_count) / Decimal(denominator)
+        st.caption(f"Observed baseline: {outcome_count} {outcome_label.lower()} among {denominator} completed dispositions. The rate axis varies a hypothetical scenario assumption; it is not a prediction. Recorded total workflow expenditure is held as the scenario base. The vertical axis adds hypothetical review expenditure and does not reclassify recorded labor or inference costs.")
+        result = render_sensitivity_heatmap(
+            st, key_prefix=f"sensitivity-{workspace}-{session_id}", generated_outputs=denominator,
+            fixed_expenditure=Decimal(str(snapshot["total_workflow_cost"])), baseline_rate=baseline_rate,
+            baseline_review_expenditure=Decimal("0"), rate_axis_label=axis_label,
+            review_axis_label="Additional modeled human review expenditure (USD)",
+            selected_review_label="Additional modeled review expenditure",
+            baseline_review_label="Baseline additional review assumption",
+            outcome_label=f"Modeled {outcome_label.lower()}",
+            baseline_outcome_label=f"Recorded baseline {outcome_label.lower()}",
+            selected_cost_label=cost_label, baseline_cost_label=baseline_cost_label,
+            reset_to_baseline=True,
+        )
+        result = {**result, "denominator": denominator, "outcome_count": outcome_count, "outcome_label": outcome_label, "session_id": session_id, "workspace": workspace, "fixed_expenditure": Decimal(str(snapshot["total_workflow_cost"]))}
+        _continue_to_calculator(
+            st,
+            {"generated_outputs": denominator, "fixed_expenditure": result["fixed_expenditure"],
+             "baseline_rate": result["selected"].acceptance_rate,
+             "review_expenditure": result["selected"].human_review_expenditure,
+             "source_session_id": session_id,
+             "source_label": f"{workspace.title()} session {session_id}"},
+            key=f"sensitivity-{workspace}-{session_id}-continue",
+        )
+        return result
+
+
+def _continue_to_calculator(st, scenario: dict[str, Any] | None, *, key: str) -> None:
+    if st.button("Continue in Economics Calculator" if scenario else "Open Economics Calculator", key=key):
+        if scenario is not None:
+            st.session_state["calculator-sensitivity-prefill"] = scenario
+        st.session_state["calculator-mode-request"] = "Recorded practice session"
+        st.session_state["workspace-mode-request"] = "Economics Calculator"
+        st.rerun()
+
+
+def _two_way_sensitivity(st, *, published_example: bool, recorded_session: bool) -> None:
+    st.markdown("### Two-way acceptance and review sensitivity")
+    st.warning("Illustrative sensitivity analysis. Not experimental findings.")
+    st.caption("Generated outputs are not necessarily accepted outcomes, and accepted outcomes are not independently verified correctness. Rejected outputs and failed work remain in expenditure. Lower cost alone does not establish dependable work, assurance, realized value, or actual vendor billing; potential exposure is not realized loss.")
+    recorded_context = st.session_state.get("sensitivity-recorded-context")
+    if recorded_session and not recorded_context:
+        st.info("This grid is a separate hypothetical analysis. Recorded case attempts and human labor are not treated as generated-output and review-spend quantities in this model.")
+    if recorded_context:
+        st.info(f"Scenario carried from {recorded_context}. Recorded total expenditure is held as a scenario base; additional review expenditure is hypothetical. The selected outcome rate is a rounded modeled assumption.")
+    keys = ("sensitivity-generated", "sensitivity-fixed-cost", "sensitivity-baseline-rate", "sensitivity-baseline-review", "sensitivity-selected-rate", "sensitivity-selected-review", "sensitivity-recorded-context")
+    if st.button("Reset sensitivity defaults", key="sensitivity-reset"):
+        for key in keys:
+            st.session_state.pop(key, None)
+    if published_example and st.button("Load published illustration values", key="sensitivity-load-published"):
+        st.session_state["sensitivity-generated"] = 100
+        st.session_state["sensitivity-fixed-cost"] = 70.0
+        st.session_state["sensitivity-baseline-rate"] = 60
+        st.session_state["sensitivity-baseline-review"] = 50.0
+        st.session_state["sensitivity-selected-rate"] = "60%"
+        st.session_state["sensitivity-selected-review"] = "$40"
+
+    columns = st.columns(4)
+    generated = int(columns[0].number_input("Generated outputs", min_value=0, value=100, step=1, key=keys[0]))
+    fixed_label = "Recorded workflow expenditure scenario base ($)" if recorded_context else "Fixed non-review expenditure ($)"
+    rate_label = "Modeled outcome rate (%)" if recorded_context else "Baseline acceptance rate (%)"
+    review_label = "Additional modeled review expenditure ($)" if recorded_context else "Baseline human review expenditure ($)"
+    fixed = Decimal(str(columns[1].number_input(fixed_label, min_value=0.0, value=80.0, step=5.0, format="%.2f", key=keys[1])))
+    baseline_rate_percent = int(columns[2].number_input(rate_label, min_value=0, max_value=100, value=60, step=1, key=keys[2]))
+    baseline_review = Decimal(str(columns[3].number_input(review_label, min_value=0.0, value=40.0, step=5.0, format="%.2f", key=keys[3])))
+
+    render_sensitivity_heatmap(
+        st, key_prefix="sensitivity", generated_outputs=generated, fixed_expenditure=fixed,
+        baseline_rate=Decimal(baseline_rate_percent) / Decimal("100"),
+        baseline_review_expenditure=baseline_review,
+    )
 
 
 def _published(st) -> None:
@@ -149,6 +383,12 @@ def _recorded(st, sessions, references, invoices, session_label, duration_label,
     index = next((i for i, item in enumerate(sessions) if item.session_id == preferred), 0)
     selected = st.selectbox("Recorded practice session", options, index=index, key="calculator-session-select")
     session = sessions[options.index(selected)]
+    prior_source = st.session_state.get("calculator-sensitivity-source-session-id")
+    if prior_source is not None and prior_source != session.session_id:
+        st.session_state.pop("sensitivity-recorded-context", None)
+        for key in ("sensitivity-generated", "sensitivity-fixed-cost", "sensitivity-baseline-rate", "sensitivity-baseline-review", "sensitivity-selected-rate", "sensitivity-selected-review"):
+            st.session_state.pop(key, None)
+    st.session_state["calculator-sensitivity-source-session-id"] = session.session_id
     if st.button("Reset to recorded values", key="calculator-reset-evidence"):
         for key in ("evidence-hourly-rate", "evidence-inference-mode", "evidence-compute-rate"):
             st.session_state.pop(key, None)

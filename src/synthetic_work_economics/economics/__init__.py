@@ -11,15 +11,20 @@ from .costs import (
 )
 from .outcomes import cost_per_accepted_outcome, cost_per_count, summarize_outcomes
 from .sensitivity import (
+    AcceptanceReviewSensitivity,
     SensitivityPoint,
+    acceptance_review_sensitivity,
     sweep_accepted_counts,
     sweep_exception_rate,
     sweep_review_minutes,
+    two_way_acceptance_review_sensitivity,
 )
 
 __all__ = [
     "CALCULATION_VERSION",
+    "AcceptanceReviewSensitivity",
     "SensitivityPoint",
+    "acceptance_review_sensitivity",
     "calculate_agent_human_costs",
     "calculate_duration_cost",
     "calculate_labor_cost",
@@ -33,4 +38,5 @@ __all__ = [
     "sweep_accepted_counts",
     "sweep_exception_rate",
     "sweep_review_minutes",
+    "two_way_acceptance_review_sensitivity",
 ]
