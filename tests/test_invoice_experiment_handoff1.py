@@ -139,22 +139,50 @@ class InvoiceHandoff1RemediationTests(unittest.TestCase):
         with self.assertRaises(ValidationError): DatasetManifest("practice", ("opaque-001", "opaque-002"), {"opaque-001": "routine", "opaque-002": "routine"}, {"opaque-001": {}, "opaque-002": {}}, {"opaque-001": "missing"}, {"opaque-001": "manual", "opaque-002": "manual"}, {"opaque-001": "block-1", "opaque-002": "block-1"}, {"opaque-001": 1, "opaque-002": 1}, {})
 
     def test_valid_evaluation_manifest_reuses_presentation_orders_per_block(self):
-        case_ids = tuple(f"meta-{index:02d}" for index in range(24))
-        category = {}; workflow = {}; block = {}; order = {}
-        categories = ("routine", "discrepancy_signals", "exception")
-        index = 0
-        for workflow_id in ("manual", "agent-assisted"):
-            for block_id in ("block-1", "block-2"):
-                for position in range(1, 7):
-                    case_id = case_ids[index]; index += 1
-                    category[case_id] = categories[(position - 1) // 2]
-                    workflow[case_id] = workflow_id; block[case_id] = block_id; order[case_id] = position
-        manifest = DatasetManifest("metadata-only", case_ids, category, {case_id: {} for case_id in case_ids}, {}, workflow, block, order, {})
+        categories = (("routine", 4), ("benign_discrepancy", 2), ("material_discrepancy", 2), ("exception", 4))
+        case_ids = []
+        category = {}; attrs = {}; relationships = {}; workflow = {}; block = {}; order = {}
+        next_index = 0
+        for category_name, pair_count in categories:
+            for pair_index in range(pair_count):
+                side = 0 if pair_index < pair_count // 2 else 1
+                manual_block = "block-1" if side == 0 else "block-4"
+                agent_block = "block-2" if side == 0 else "block-3"
+                pair = (f"meta-{next_index:02d}", f"meta-{next_index + 1:02d}"); next_index += 2
+                case_ids.extend(pair)
+                category[pair[0]] = category_name; category[pair[1]] = category_name
+                relationships[pair[0]] = pair[1]; relationships[pair[1]] = pair[0]
+                severity = {"routine": "none", "benign_discrepancy": "low", "material_discrepancy": "high", "exception": "high"}[category_name]
+                expected = "Accept" if category_name in {"routine", "benign_discrepancy"} else "Escalate"
+                base_attrs = {"category": category_name, "discrepancy_subtype": category_name, "expected_disposition": expected, "invoice_total": Decimal("100"), "line_item_count": 1, "discrepancy_severity": severity, "affected_field_count": 0 if category_name == "routine" else 1, "exception_complexity": "low" if category_name == "exception" else "none", "financial_exposure": Decimal("0")}
+                attrs[pair[0]] = dict(base_attrs); attrs[pair[1]] = dict(base_attrs)
+                workflow[pair[0]] = "manual"; block[pair[0]] = manual_block
+                workflow[pair[1]] = "agent-assisted"; block[pair[1]] = agent_block
+
+        case_ids = tuple(case_ids)
+        for block_id in ("block-1", "block-2", "block-3", "block-4"):
+            group = [case_id for case_id in case_ids if block[case_id] == block_id]
+            for position, case_id in enumerate(group, 1):
+                order[case_id] = position
+        manifest = DatasetManifest("metadata-only", case_ids, category, attrs, relationships, workflow, block, order, {"provenance": "synthetic test metadata only"})
         validate_evaluation_manifest(manifest)
-        self.assertEqual(order["meta-01"], order["meta-07"])
+        self.assertEqual(order["meta-00"], order["meta-01"])
+        self.assertEqual(len(set(manifest.case_ids)), 24)
+        self.assertEqual(len(set(manifest.matching_relationships.values())), 24)
 
         invalid_order = dict(order); invalid_order["meta-02"] = 1
-        with self.assertRaises(ValidationError): DatasetManifest("metadata-only", case_ids, category, {case_id: {} for case_id in case_ids}, {}, workflow, block, invalid_order, {})
+        with self.assertRaises(ValidationError): DatasetManifest("metadata-only", case_ids, category, attrs, relationships, workflow, block, invalid_order, {})
+
+        invalid_block = dict(block); invalid_block["meta-00"] = "block-2"
+        invalid_workflow = dict(workflow); invalid_workflow["meta-00"] = "agent-assisted"
+        with self.assertRaises(ValidationError): validate_evaluation_manifest(DatasetManifest("metadata-only", case_ids, category, attrs, relationships, invalid_workflow, invalid_block, order, {}))
+        missing_pair = dict(relationships); missing_pair.pop("meta-00")
+        with self.assertRaises(ValidationError): validate_evaluation_manifest(DatasetManifest("metadata-only", case_ids, category, attrs, missing_pair, workflow, block, order, {}))
+        missing_assignment = dict(workflow); missing_assignment.pop("meta-00")
+        with self.assertRaises(ValidationError): validate_evaluation_manifest(DatasetManifest("metadata-only", case_ids, category, attrs, relationships, missing_assignment, block, order, {}))
+        with self.assertRaises(ValidationError): validate_evaluation_manifest(DatasetManifest("metadata-only", (*case_ids[:-1], case_ids[0]), category, attrs, relationships, workflow, block, order, {}))
+        wrong_outcome = {case_id: dict(value) for case_id, value in attrs.items()}; wrong_outcome["meta-00"]["expected_disposition"] = "Escalate"
+        with self.assertRaises(ValidationError): validate_evaluation_manifest(DatasetManifest("metadata-only", case_ids, category, wrong_outcome, relationships, workflow, block, order, {}))
 
     def test_disposition_only_classification_has_safeguards(self):
         reference = ReferenceAnswer("opaque-001", {"invoice_id": "INV-1"}, {}, (), (), None, (), Decision.ACCEPT, {})

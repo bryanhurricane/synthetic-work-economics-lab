@@ -486,19 +486,80 @@ def contract_from_dict(kind: str, data: Mapping[str, Any]) -> Any:
 
 
 def validate_evaluation_manifest(manifest: DatasetManifest) -> None:
-    """Validate protocol population constraints without generating evaluation data."""
+    """Validate the 24-case ABBA design without generating evaluation data.
+
+    Categories and outcomes are protected manifest metadata. The case IDs and
+    workflow assignments shown to a reviewer must be exported separately.
+    """
+    from .matching import matching_attributes_match
+
     if len(manifest.case_ids) != 24:
         raise ValidationError("evaluation manifest must contain exactly 24 cases")
-    if set(manifest.workflow_assignment.values()) != {"manual", "agent-assisted"}:
-        raise ValidationError("evaluation manifest requires manual and agent-assisted workflows")
-    if any(sum(value == workflow for value in manifest.workflow_assignment.values()) != 12 for workflow in {"manual", "agent-assisted"}):
+    if len(set(manifest.case_ids)) != 24:
+        raise ValidationError("evaluation manifest case identifiers must be unique")
+    case_set = set(manifest.case_ids)
+    for name, values in (
+        ("category", manifest.category),
+        ("matching attributes", manifest.matching_attributes),
+        ("workflow assignment", manifest.workflow_assignment),
+        ("block assignment", manifest.block_assignment),
+        ("presentation order", manifest.presentation_order),
+    ):
+        if set(values) != case_set:
+            raise ValidationError(f"evaluation {name} must define every case exactly once")
+    categories = ("routine", "benign_discrepancy", "material_discrepancy", "exception")
+    blocks = {"block-1": "manual", "block-2": "agent-assisted", "block-3": "agent-assisted", "block-4": "manual"}
+    if set(manifest.category.values()) != set(categories):
+        raise ValidationError("evaluation manifest requires routine, benign-discrepancy, material-discrepancy, and exception categories")
+    expected_category_totals = {"routine": 8, "benign_discrepancy": 4, "material_discrepancy": 4, "exception": 8}
+    if any(sum(category == value for value in manifest.category.values()) != count for category, count in expected_category_totals.items()):
+        raise ValidationError("evaluation manifest category totals do not match the 24-case protocol")
+    for case_id in manifest.case_ids:
+        attrs = manifest.matching_attributes[case_id]
+        if attrs.get("category") != manifest.category[case_id]:
+            raise ValidationError("matching metadata category must agree with the manifest category")
+        if not isinstance(attrs.get("discrepancy_subtype"), str) or not attrs["discrepancy_subtype"]:
+            raise ValidationError("matching metadata requires a discrepancy subtype")
+    if set(manifest.block_assignment.values()) != set(blocks):
+        raise ValidationError("evaluation manifest requires the four ABBA blocks")
+    if manifest.workflow_assignment != {case_id: blocks[manifest.block_assignment[case_id]] for case_id in manifest.case_ids}:
+        raise ValidationError("workflow assignments must follow the manual-agent-agent-manual block sequence")
+    if any(sum(manifest.workflow_assignment[case_id] == workflow for case_id in manifest.case_ids) != 12 for workflow in set(blocks.values())):
         raise ValidationError("each evaluation workflow must have 12 cases")
-    if set(manifest.block_assignment.values()) != {"block-1", "block-2"}:
-        raise ValidationError("evaluation manifest requires two six-case blocks per workflow")
-    for workflow in ("manual", "agent-assisted"):
-        for block in ("block-1", "block-2"):
-            group = [case for case in manifest.case_ids if manifest.workflow_assignment[case] == workflow and manifest.block_assignment[case] == block]
-            if len(group) != 6 or sorted(manifest.presentation_order[case] for case in group) != [1, 2, 3, 4, 5, 6]:
-                raise ValidationError("each workflow block must contain six cases with presentation order 1..6")
-            if any(sum(manifest.category[case] == category for case in group) != 2 for category in ("routine", "discrepancy_signals", "exception")):
-                raise ValidationError("each evaluation block requires two cases per category")
+
+    if set(manifest.matching_relationships) != set(manifest.case_ids):
+        raise ValidationError("every evaluation case must have exactly one matched partner")
+    pairs: set[tuple[str, str]] = set()
+    for case_id, partner_id in manifest.matching_relationships.items():
+        if manifest.matching_relationships.get(partner_id) != case_id:
+            raise ValidationError("matching relationships must be symmetric one-to-one pairs")
+        if manifest.workflow_assignment[case_id] == manifest.workflow_assignment[partner_id]:
+            raise ValidationError("each matched pair must contain one case per workflow")
+        pairs.add(tuple(sorted((case_id, partner_id))))
+        left = manifest.matching_attributes[case_id]
+        right = manifest.matching_attributes[partner_id]
+        if left.get("expected_disposition") not in {"Accept", "Escalate"} or right.get("expected_disposition") not in {"Accept", "Escalate"}:
+            raise ValidationError("protected matching metadata must carry an expected disposition for pair validation")
+        if left.get("discrepancy_subtype") != right.get("discrepancy_subtype"):
+            raise ValidationError("matched cases must share discrepancy subtype")
+        if left.get("expected_disposition") != right.get("expected_disposition"):
+            raise ValidationError("matched cases must share expected disposition")
+        if not matching_attributes_match(left, right):
+            raise ValidationError("matched cases do not satisfy the configured matching criteria")
+    if len(pairs) != 12:
+        raise ValidationError("evaluation manifest must contain exactly 12 matched pairs")
+
+    for block_id, workflow_id in blocks.items():
+        group = [case for case in manifest.case_ids if manifest.block_assignment[case] == block_id]
+        if len(group) != 6:
+            raise ValidationError("each ABBA block must contain exactly six cases")
+        if any(manifest.workflow_assignment[case] != workflow_id for case in group):
+            raise ValidationError("block workflow assignment is inconsistent with ABBA order")
+        if sorted(manifest.presentation_order[case] for case in group) != [1, 2, 3, 4, 5, 6]:
+            raise ValidationError("presentation order must be 1..6 within each block")
+        block_counts = {category: sum(manifest.category[case] == category for case in group) for category in categories}
+        if block_counts != {"routine": 2, "benign_discrepancy": 1, "material_discrepancy": 1, "exception": 2}:
+            raise ValidationError("each ABBA block requires 2 routine, 1 benign, 1 material, and 2 exception cases")
+        outcomes = [manifest.matching_attributes[case].get("expected_disposition") for case in group]
+        if outcomes.count("Accept") != 3 or outcomes.count("Escalate") != 3:
+            raise ValidationError("each ABBA block must contain three expected accepts and three expected escalations")
