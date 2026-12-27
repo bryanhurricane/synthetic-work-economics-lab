@@ -25,7 +25,7 @@ from synthetic_work_economics.experiments.invoice_processing import (
     OllamaAgentExecutor, WorkflowOutput, WorkflowRun, EventLog, WorkbenchStore, contract_from_dict,
     contract_to_dict, derived_measurement_export, load_practice_invoices, load_practice_references, new_session,
     now_utc, reconstruct_session_results, scoring_explanation, summarize_batch, verify_session_evidence,
-    EvaluationCoordinator, EvaluationStore, LifecycleError, LifecycleStage, RESEARCH_DECISIONS,
+    EvaluationCoordinator, EvaluationStore, LifecycleError, LifecycleStage, RESEARCH_DECISIONS, RESEARCH_DECISION_GUIDANCE,
     grounding_report_from_dict, validation_report_from_dict, validate_workflow_output, ground_workflow_output, sha256_commitment,
     workflow_cost,
 )
@@ -61,6 +61,14 @@ from synthetic_work_economics.economics.costs import calculate_labor_cost
 from synthetic_work_economics.economics.workbench import render_economics_calculator
 from synthetic_work_economics.models import ModelIdentity
 from synthetic_work_economics.experiments.invoice_processing.economics import reconstruct_session_economics
+from synthetic_work_economics.experiments.invoice_processing.evaluation_runtime import ControlledWorkflowRunner
+from synthetic_work_economics.experiments.invoice_processing.development_rehearsal import start_development_rehearsal
+from synthetic_work_economics.experiments.invoice_processing.workflows import AgentExecution
+from synthetic_work_economics.experiments.invoice_processing.ollama_workflow import SYSTEM_PROMPT, AgentOutputError
+from synthetic_work_economics.experiments.invoice_processing.rules import evaluate_invoice
+from synthetic_work_economics.experiments.invoice_processing.workflows import output_from_evaluation
+from synthetic_work_economics.experiments.invoice_processing.dependency_lock import verify_dependency_lock
+from synthetic_work_economics.experiments.invoice_processing.evaluation_configuration import collect_frozen_configuration
 
 
 REASON_LABELS = {
@@ -87,6 +95,261 @@ WORKFLOW_FAILURE_LABELS = {
     "invalid_output": "The response did not match the required output structure.",
     "contract_validation": "The response failed output contract validation.",
 }
+
+
+class _EvaluationDevelopmentMockExecutor:
+    """Rule-generated provider stub, enabled only for explicit dev rehearsals."""
+    system_prompt = SYSTEM_PROMPT
+    context_window = None
+    seed = None
+    timeout_seconds = 30
+
+    def __init__(self, model_name: str, digest: str, *, fail_once: bool = False):
+        self.model_name = model_name
+        self.model_identity = ModelIdentity("mock", model_name, digest=digest, parameter_size="fixture", quantization="fixture")
+        self.fail_once = fail_once
+
+    def execute(self, invoice, *, attempt: int):
+        failed = self.fail_once
+        self.fail_once = False
+        record = ExecutionRecord(
+            provider_id="development-fixture-mock", provider_model_id=self.model_name,
+            model_display_name=self.model_name, model_version_or_digest=self.model_identity.digest,
+            input_tokens=20, output_tokens=10, input_token_source="mocked", output_token_source="mocked",
+            prompt_eval_duration_ms=Decimal("2"), generation_duration_ms=Decimal("3"), total_duration_ms=Decimal("5"),
+            status="error" if failed else "completed", timestamp_utc=now_utc(), workload_id=invoice.case_id,
+            run_id=f"development-{invoice.case_id}-{attempt}", response_text=None if failed else "development fixture response",
+            error_type="timeout" if failed else None, error_message="simulated development timeout" if failed else None,
+            client_elapsed_ms=Decimal("6"), model_parameter_size="fixture", model_quantization="fixture",
+            runtime_configuration={"development_fixture_mock": True},
+        )
+        if failed:
+            raise AgentOutputError("simulated development timeout", record, failure_type="timeout", inference_cost=Decimal("0.001"))
+        return AgentExecution(output_from_evaluation(invoice, "agent-assisted", evaluate_invoice(invoice)), record, Decimal("0.001"))
+
+
+def _evaluation_checkpoint(coordinator, run_id: str, status: str, actor: str, measurement: Mapping[str, Any], note: str = "") -> None:
+    coordinator.transition(run_id, "checkpoint_active_case", status=status, actor=actor, note=note, review_measurement=dict(measurement))
+
+
+def _evaluation_review_timer(st, coordinator, record, actor: str) -> tuple[Decimal, Decimal | None] | None:
+    active = record.active_case
+    case_id = active["case_id"]
+    run_id = record.run_id
+    key = f"controlled-review-timer:{run_id}:{case_id}"
+    saved = active.get("review_measurement", {})
+    timer = st.session_state.get(key)
+    if timer is None:
+        initial_status = saved.get("timer_status", "not_started")
+        if saved.get("timer_status") == "active":
+            saved = {**saved, "timer_status": "interrupted", "review_elapsed_ms": None, "elapsed_completeness": "unavailable"}
+            _evaluation_checkpoint(coordinator, run_id, "interrupted", actor, saved, "Browser or process state was lost during an active review interval.")
+            initial_status = "interrupted"
+        elapsed_value = saved.get("review_elapsed_ms")
+        elapsed_complete = initial_status == "not_started" or saved.get("elapsed_completeness") == "complete"
+        timer = {"started": None, "last": None, "active_ms": Decimal(str(saved.get("active_human_effort_ms", "0"))), "elapsed_ms": Decimal(str(elapsed_value)) if elapsed_value is not None else (Decimal("0") if elapsed_complete else None), "elapsed_complete": elapsed_complete, "status": initial_status}
+        st.session_state[key] = timer
+    now = time.monotonic()
+    if timer["started"] is None:
+        if timer["status"] in {"paused", "interrupted"}:
+            st.warning("Review timing was interrupted. Saved active effort is retained; total elapsed completeness remains unavailable.")
+            if not st.button("Resume assigned review", key=f"{key}-resume"):
+                return None
+        elif not st.button("Begin assigned review", key=f"{key}-begin", type="primary"):
+            st.info("Begin timing before reviewing or editing this assigned invoice.")
+            return None
+        timer["started"] = now
+        timer["last"] = now
+        timer["status"] = "active"
+        st.session_state["controlled-evaluation-active-timer-key"] = key
+        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "active"}
+        _evaluation_checkpoint(coordinator, run_id, "active", actor, measurement)
+        st.rerun()
+        return None
+    delta = max(0.0, now - timer["last"])
+    timer["active_ms"] += Decimal(str(delta * 1000)).quantize(Decimal("0.01"))
+    if timer["elapsed_ms"] is not None:
+        timer["elapsed_ms"] = Decimal(str(timer["elapsed_ms"])) + Decimal(str(delta * 1000)).quantize(Decimal("0.01"))
+    timer["last"] = now
+    if st.button("Pause assigned review", key=f"{key}-pause"):
+        timer["started"] = None
+        timer["status"] = "paused"
+        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "paused"}
+        _evaluation_checkpoint(coordinator, run_id, "paused", actor, measurement, "Researcher paused assigned review.")
+        st.rerun()
+        return None
+    measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "active"}
+    _evaluation_checkpoint(coordinator, run_id, "active", actor, measurement)
+    st.session_state["controlled-evaluation-active-timer-key"] = key
+    effort = timer["active_ms"]
+    elapsed = Decimal(str(timer["elapsed_ms"])) if timer["elapsed_ms"] is not None else None
+    return effort, elapsed
+
+
+def _pause_controlled_evaluation_timer(st) -> None:
+    key = st.session_state.get("controlled-evaluation-active-timer-key")
+    timer = st.session_state.get(key) if key else None
+    if not key or not timer or timer.get("started") is None:
+        return
+    delta = max(0.0, time.monotonic() - timer["last"])
+    timer["active_ms"] += Decimal(str(delta * 1000)).quantize(Decimal("0.01"))
+    if timer["elapsed_ms"] is not None:
+        timer["elapsed_ms"] = Decimal(str(timer["elapsed_ms"])) + Decimal(str(delta * 1000)).quantize(Decimal("0.01"))
+    timer["started"] = None
+    timer["status"] = "paused"
+    _, run_id, case_id = key.split(":", 2)
+    store = EvaluationStore()
+    coordinator = EvaluationCoordinator(store)
+    record = store.load(run_id)
+    if record.active_case and record.active_case.get("case_id") == case_id:
+        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "paused"}
+        _evaluation_checkpoint(coordinator, run_id, "paused", "evaluation workbench", measurement, "Paused when researcher navigated away from Evaluation.")
+    st.session_state.pop("controlled-evaluation-active-timer-key", None)
+
+
+def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, store: EvaluationStore, record) -> None:
+    if record.run_kind != "development_fixture":
+        st.error("Formal case execution is not authorized in this implementation handoff. The saved record is retained and no case is exposed.")
+        return
+    runner = ControlledWorkflowRunner(coordinator)
+    actor = st.text_input("Researcher / reviewer identity for this assigned case", key=f"evaluation-reviewer-{record.run_id}")
+    config_hash = record.frozen_configuration_sha256
+    if not record.active_case:
+        assignment = record._next_assignment()
+        if assignment is None:
+            st.info("All assignments are terminal. The next authorized action is to lock the complete execution record.")
+            expected = f"LOCK RESULTS {record.run_id}"
+            confirm = st.text_input(f"Type {expected}", key=f"evaluation-lock-confirm-{record.run_id}")
+            if st.button("Lock all terminal decisions", key=f"evaluation-lock-{record.run_id}", disabled=not (actor and confirm == expected)):
+                try:
+                    coordinator.transition(record.run_id, "lock_execution", actor=actor, explicit_confirmation=confirm)
+                    st.rerun()
+                except (ValueError, LifecycleError) as exc:
+                    st.error(f"Execution could not be locked: {exc}")
+            return
+        st.markdown("#### Next frozen assignment")
+        st.write(f"Block **{assignment['block_id']}** · workflow **{assignment['workflow_id']}** · position **{assignment['presentation_position']}**")
+        st.caption("The invoice is not shown until the assigned case is explicitly begun.")
+        if st.button("Begin next assigned invoice", key=f"evaluation-begin-case-{record.run_id}-{assignment['case_id']}", type="primary", disabled=not actor):
+            try:
+                runner.begin_or_resume(record.run_id, actor=actor, current_configuration_sha256=config_hash)
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Assigned case could not begin: {exc}")
+        return
+
+    view = runner.assigned_case(record.run_id)
+    st.markdown("#### Controlled case review")
+    st.write(f"Block **{view.block_id}** · workflow **{view.workflow_id}** · assigned case **{view.case_id}** · position **{view.presentation_position}**")
+    st.progress(min(1.0, len(record.terminal_cases) / 24), text=f"{len(record.terminal_cases)} of 24 terminal cases")
+    st.caption("No category, matched partner, expected outcome, or reference score is provided before release.")
+    if record.active_case.get("status") in {"paused", "interrupted"}:
+        st.warning("This assigned case has a saved interruption or pause checkpoint. Resume explicitly to continue.")
+        if st.button("Resume assigned case", key=f"evaluation-resume-case-{record.run_id}-{view.case_id}", disabled=not actor):
+            try:
+                runner.begin_or_resume(record.run_id, actor=actor, current_configuration_sha256=config_hash)
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Case could not be resumed: {exc}")
+        return
+    if view.workflow_id == "manual":
+        timing = _evaluation_review_timer(st, coordinator, store.load(record.run_id), actor or "evaluation workbench")
+        if timing is None:
+            return
+        _render_source(st, view.invoice)
+        _render_business_rules(st)
+        output, action = _output_editor(st, view.invoice, "manual", key_prefix=f"evaluation-{record.run_id}-{view.case_id}-manual")
+        if output is not None:
+            try:
+                runner.submit_manual(record.run_id, output, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], review_elapsed_ms=timing[1])
+                st.session_state.pop(f"controlled-review-timer:{record.run_id}:{view.case_id}", None)
+                st.session_state.pop("controlled-evaluation-active-timer-key", None)
+                st.success(f"Locked {action} for assigned case {view.case_id}.")
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Submission was blocked: {exc}")
+        return
+
+    attempts = list(view.attempts)
+    if attempts:
+        with st.expander("Preserved model execution attempts", expanded=False):
+            st.dataframe([{key: item.get(key) for key in ("attempt_sequence", "model_name", "model_digest", "status", "failure_reason", "recovery_reason", "input_tokens", "output_tokens", "provider_duration_ms", "client_elapsed_ms", "inference_cost")} for item in attempts], hide_index=True)
+            for item in attempts:
+                with st.expander(f"Attempt {item.get('attempt_sequence')} raw evidence", expanded=False):
+                    st.json(item)
+
+    if view.provisional_output is None:
+        frozen = record.frozen_configuration or {}
+        primary = frozen.get("model", {})
+        replacements = primary.get("approved_replacements", ()) if isinstance(primary, Mapping) else ()
+        attempted_digests = {item.get("model_digest") for item in attempts}
+        is_dev = record.run_kind == "development_fixture"
+        mock_enabled = os.environ.get("SWE_EVALUATION_MOCK_PROVIDER", "0").lower() in {"1", "true", "yes"}
+        recovery_reason = None
+        fail_once = False
+        executor = None
+        if is_dev and mock_enabled:
+            choices = [{"identifier": primary.get("identifier"), "digest": primary.get("digest")}, *[dict(item) for item in replacements]]
+            if attempts:
+                choices = [item for item in choices if item.get("digest") not in attempted_digests]
+                reason_values = frozen.get("retry_policy", {}).get("recovery_reasons", ())
+                recovery_reason = st.selectbox("Authorized recovery reason", list(reason_values), key=f"evaluation-recovery-reason-{record.run_id}-{view.case_id}") if reason_values else None
+            labels = [f"{item['identifier']} · {item['digest']}" for item in choices]
+            selected = st.selectbox("Development mock model identity", ["Choose an explicitly authorized model", *labels], key=f"evaluation-mock-model-{record.run_id}-{view.case_id}")
+            choice = choices[labels.index(selected)] if selected in labels else None
+            fail_once = st.checkbox("Simulate a timeout on this attempt", value=False, key=f"evaluation-mock-timeout-{record.run_id}-{view.case_id}") if not attempts else False
+            if choice:
+                executor = _EvaluationDevelopmentMockExecutor(choice["identifier"], choice["digest"], fail_once=fail_once)
+            st.caption("This provider stub is available only for a development_fixture run and tests interface behavior; it is not model evidence.")
+        elif not is_dev:
+            st.info("Formal model execution requires an approved frozen model identity and matching installed digest. No formal evaluation run is enabled by this build.")
+        else:
+            st.info("For this development run, enable SWE_EVALUATION_MOCK_PROVIDER=1 at local startup to use the isolated mock provider.")
+        if executor is not None:
+            label = "Run approved replacement attempt" if attempts else "Run assigned agent attempt"
+            if st.button(label, key=f"evaluation-run-agent-{record.run_id}-{view.case_id}", type="primary", disabled=not actor or (attempts and recovery_reason is None)):
+                try:
+                    _pause_controlled_evaluation_timer(st)
+                    runner.run_agent_attempt(record.run_id, executor, actor=actor, current_configuration_sha256=config_hash, recovery_reason=recovery_reason)
+                    st.session_state.pop(f"evaluation-mock-timeout-{record.run_id}-{view.case_id}", None)
+                    st.rerun()
+                except (ValueError, LifecycleError) as exc:
+                    st.error(f"Model attempt was blocked: {exc}")
+        if attempts and all(item.get("status") != "completed" for item in attempts):
+            timing = _evaluation_review_timer(st, coordinator, store.load(record.run_id), actor or "evaluation workbench")
+            if timing:
+                _render_source(st, view.invoice)
+                _render_business_rules(st)
+            reason = st.text_input("Technical-failure closure reason", key=f"evaluation-tech-reason-{record.run_id}-{view.case_id}")
+            if timing and st.button("Close invoice as technical failure", key=f"evaluation-close-tech-{record.run_id}-{view.case_id}", disabled=not (actor and reason.strip())):
+                try:
+                    runner.close_technical_failure(record.run_id, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], elapsed_ms=timing[1], reason=reason)
+                    st.session_state.pop(f"controlled-review-timer:{record.run_id}:{view.case_id}", None)
+                    st.session_state.pop("controlled-evaluation-active-timer-key", None)
+                    st.rerun()
+                except (ValueError, LifecycleError) as exc:
+                    st.error(f"Technical-failure closure was blocked: {exc}")
+        return
+
+    st.markdown("#### Provisional model output · human disposition required")
+    with st.expander("Initial model checks and behavioral evidence", expanded=False):
+        candidate = record.active_case.get("agent_candidate", {})
+        st.json({"initial_validation": candidate.get("initial_validation"), "initial_grounding": candidate.get("initial_grounding"), "events": candidate.get("events")})
+    timing = _evaluation_review_timer(st, coordinator, store.load(record.run_id), actor or "evaluation workbench")
+    if timing is None:
+        return
+    _render_source(st, view.invoice)
+    _render_business_rules(st)
+    reviewed, action = _output_editor(st, view.invoice, "agent-assisted", initial=view.provisional_output, key_prefix=f"evaluation-{record.run_id}-{view.case_id}-agent-review")
+    if reviewed is not None:
+        try:
+            runner.submit_agent_review(record.run_id, reviewed, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], review_elapsed_ms=timing[1])
+            st.session_state.pop(f"controlled-review-timer:{record.run_id}:{view.case_id}", None)
+            st.session_state.pop("controlled-evaluation-active-timer-key", None)
+            st.success(f"Locked human-reviewed {action} for assigned case {view.case_id}.")
+            st.rerun()
+        except (ValueError, LifecycleError) as exc:
+            st.error(f"Human-reviewed submission was blocked: {exc}")
 
 
 def _workflow_failure_message(output: WorkflowOutput) -> str:
@@ -2332,6 +2595,80 @@ def _overview(st, workspaces: list[str]) -> None:
         st.markdown("- [Beyond the 40-Hour Workweek](https://www.linkedin.com/pulse/beyond-40-hour-workweek-bryan-hill-as0ie/)\n- [Trust Infrastructure](https://www.linkedin.com/pulse/trust-infrastructure-preserving-operational-legitimacy-bryan-hill-mpize/)\n- [Behavioral Integrity](https://www.linkedin.com/pulse/behavioral-integrity-governing-agents-learn-bryan-hill-yiaze/)\n- [From AI Capability to Organizational Practice](https://www.linkedin.com/pulse/from-ai-capability-organizational-practice-bryan-hill-nlpoe/)\n- [We're Preparing AI to Defend Us. Who's Preparing the People Supervising It?](https://www.linkedin.com/pulse/were-preparing-ai-defend-us-whos-people-supervising-bryan-hill-frnle/)")
 
 
+def _render_frozen_configuration_review(st, record) -> None:
+    st.markdown("#### Proposed frozen configuration")
+    dependency_path = Path(__file__).resolve().parent / "requirements-lock.txt"
+    try:
+        dependency_state = verify_dependency_lock(dependency_path)
+        st.write(f"Dependency lock: {'verified' if dependency_state['verified'] else 'mismatch'} · SHA-256 `{dependency_state['lock_sha256']}` · {len(dependency_state['locked_packages'])} exact pins")
+    except (OSError, ValueError) as exc:
+        dependency_state = {"verified": False, "error": str(exc)}
+        st.error(f"Dependency lock verification failed: {exc}")
+    if not dependency_state.get("verified"):
+        st.error("Configuration review is blocked until the installed packages match requirements-lock.txt.")
+        return
+    st.caption("This draft records observed local model metadata and requested values separately from settings the runtime confirms. Building a draft does not freeze the experiment.")
+    endpoint = _ollama_endpoint()
+    inventory_key = f"evaluation-model-inventory-{record.run_id}"
+    if st.button("Refresh installed Ollama models", key=f"evaluation-refresh-models-{record.run_id}"):
+        try:
+            st.session_state[inventory_key] = tuple(OllamaProvider(client=OllamaClient(base_url=endpoint, timeout_seconds=30)).list_models())
+        except Exception as exc:
+            st.session_state[inventory_key] = ()
+            st.error(f"Installed model identity could not be observed: {exc}")
+    models = st.session_state.get(inventory_key, ())
+    if not models:
+        st.info("Refresh the administrator-configured local Ollama inventory. No model is installed or selected automatically.")
+        return
+    names = [item.model_name for item in models]
+    selected_name = st.selectbox("Observed model identity for configuration review", ["Choose an installed model", *names], key=f"evaluation-selected-model-{record.run_id}")
+    model = next((item for item in models if item.model_name == selected_name), None)
+    if model is None:
+        return
+    model_approval = record.approvals.get("formal_model_and_digest", {})
+    request_approval = record.approvals.get("request_and_runtime_configuration", {})
+    retry_approval = record.approvals.get("retry_recovery_and_stopping", {})
+    human_approval = record.approvals.get("human_effort_timing_boundaries", {})
+    economics_approval = record.approvals.get("economic_cost_assumptions", {})
+    matching_approval = record.approvals.get("matching_and_exception_complexity", {})
+    exposure_approval = record.approvals.get("exposure_and_reporting_thresholds", {})
+    behavior_approval = record.approvals.get("behavioral_materiality", {})
+    requested = request_approval.get("approved_value")
+    retry = retry_approval.get("approved_value")
+    human = human_approval.get("approved_value")
+    economics = economics_approval.get("approved_value")
+    replacements = model_approval.get("approved_value")
+    missing = [label for label, value in (("request settings", requested), ("retry/stopping settings", retry), ("human-effort boundaries", human), ("economic assumptions", economics)) if not isinstance(value, Mapping)]
+    if missing:
+        st.warning("The following approved-value fields are not recorded yet: " + ", ".join(missing) + ". Record them with the corresponding decision before reviewing a freeze candidate.")
+        return
+    try:
+        provider = OllamaProvider(client=OllamaClient(base_url=endpoint, timeout_seconds=int(requested["timeout_seconds"])))
+        try:
+            runtime_version = provider.runtime_version()
+        except Exception:
+            runtime_version = None
+        draft = collect_frozen_configuration(
+            Path(__file__).resolve().parent, model_identity=model, runtime_name="Ollama", runtime_version=runtime_version,
+            requested_inference_settings=dict(requested),
+            runtime_confirmed_settings={"status": "unavailable", "settings": None, "reason": "Provider execution records do not confirm effective context-window or seed settings."},
+            retry_policy=dict(retry),
+            matching_approval={**matching_approval, "status": "researcher_approved" if matching_approval.get("approved") else "pending_researcher_approval"},
+            behavioral_materiality_approval=behavior_approval,
+            financial_exposure_approval=exposure_approval,
+            human_effort_boundaries=dict(human), economic_assumptions=dict(economics),
+            approved_replacements=tuple(replacements.get("approved_replacements", ())) if isinstance(replacements, Mapping) else (),
+        )
+        st.session_state[f"evaluation-configuration-draft-{record.run_id}"] = draft
+        with st.expander("Inspect complete proposed configuration", expanded=True):
+            st.json(draft)
+        st.caption("The candidate digest binds this draft. Runtime-confirmed context/seed settings remain marked unavailable. A clean committed tree and all researcher approvals are still required by the coordinator.")
+        st.button("Authorize formal configuration freeze", key=f"evaluation-freeze-disabled-{record.run_id}", disabled=True, help="Formal freezing is not authorized in Handoff 3A-R2.")
+        st.info("Formal freeze is intentionally disabled for this handoff. The draft can be reviewed and exported as a non-frozen configuration record.")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        st.error(f"Configuration candidate could not be assembled: {exc}")
+
+
 def _render_evaluation_workspace(st) -> None:
     st.subheader("Controlled evaluation · readiness workspace")
     if _public_mode() or _demonstration_only():
@@ -2364,6 +2701,19 @@ def _render_evaluation_workspace(st) -> None:
                 st.rerun()
             except (OSError, ValueError, LifecycleError) as exc:
                 st.error(f"Preparation record was not created: {exc}")
+        if os.environ.get("SWE_ENABLE_DEVELOPMENT_FIXTURE_UI", "0").lower() in {"1", "true", "yes"}:
+            with st.expander("Isolated software rehearsal", expanded=False):
+                st.warning("This creates only a development_fixture run. Approvals are automated test labels, not researcher decisions. The fixed fixture seed and references are never promoted to formal evaluation.")
+                if st.button("Start 24-case development-fixture rehearsal", key="evaluation-start-development-rehearsal"):
+                    try:
+                        protocol_path = Path(__file__).resolve().parent / "docs" / "experiment-protocol.md"
+                        version = "development-fixture-protocol-sha256:" + hashlib.sha256(protocol_path.read_bytes()).hexdigest()
+                        record = start_development_rehearsal(coordinator, protocol_version=version, actor="development fixture automation")
+                        st.session_state["evaluation-selected-run"] = record.run_id
+                        st.success("Isolated 24-case development rehearsal started. No formal evaluation artifact was created.")
+                        st.rerun()
+                    except (OSError, ValueError, LifecycleError) as exc:
+                        st.error(f"Development rehearsal could not start: {exc}")
         return
 
     selected_run = st.selectbox(
@@ -2379,6 +2729,9 @@ def _render_evaluation_workspace(st) -> None:
     progress[2].metric("Terminal cases", f"{len(record.terminal_cases)} / 24")
     next_assignment = record._next_assignment()
     progress[3].metric("Next block", next_assignment["block_id"] if next_assignment else ("Complete" if record.assignments else "Not generated"))
+    if next_assignment:
+        st.caption(f"Frozen sequence position {len(record.terminal_cases) + 1} of 24 · next workflow {next_assignment['workflow_id']} · block {next_assignment['block_id']}")
+    development_ui_run = record.run_kind == "development_fixture"
     if record.active_case:
         st.info(f"Active assignment: {record.active_case['block_id']} · {record.active_case['workflow_id']} · {record.active_case['case_id']} · {record.active_case['status']}")
     if record.commitment_metadata and record.stage in {
@@ -2416,7 +2769,7 @@ def _render_evaluation_workspace(st) -> None:
         st.markdown("#### Researcher decisions still required")
         st.caption("A saved approval records your decision and evidence. It does not imply the application or protocol approved the methodology.")
         st.dataframe(
-            [{"Decision": name.replace("_", " ").title(), "Status": "Approved" if record.approvals.get(name, {}).get("approved") is True else "No-go" if name in record.approvals else "Pending"} for name in RESEARCH_DECISIONS],
+            [{"Decision": name.replace("_", " ").title(), "Status": "Approved" if record.approvals.get(name, {}).get("approved") is True else "No-go" if name in record.approvals else "Pending", "Proposed methodology": RESEARCH_DECISION_GUIDANCE[name]["proposal"], "Operational consequence": RESEARCH_DECISION_GUIDANCE[name]["consequence"], "Reference": RESEARCH_DECISION_GUIDANCE[name]["reference"], "Approved value": record.approvals.get(name, {}).get("approved_value") or "Not recorded", "Actor / time": f"{record.approvals[name].get('actor', 'Unknown')} · {record.approvals[name].get('recorded_at_utc', 'Unknown')}" if name in record.approvals else "Not recorded"} for name in RESEARCH_DECISIONS],
             hide_index=True,
         )
         st.markdown("#### Record one researcher decision")
@@ -2426,21 +2779,117 @@ def _render_evaluation_workspace(st) -> None:
         actor = st.text_input("Researcher name", key=f"evaluation-actor-{record.run_id}-{decision_id}")
         rationale = st.text_area("Rationale and scope", key=f"evaluation-rationale-{record.run_id}-{decision_id}")
         evidence_locator = st.text_input("Evidence or decision record locator", key=f"evaluation-evidence-{record.run_id}-{decision_id}")
-        can_save = bool(actor.strip() and rationale.strip() and evidence_locator.strip() and verdict in {"Approve", "No-go"})
+        default_value = '{"top_level_categories":{"routine":8,"discrepancy_signals":8,"exceptions":8},"operational_case_types":{"routine":8,"benign_discrepancy":4,"material_discrepancy":4,"exception":8}}' if decision_id == "population_and_design" else ""
+        approved_value_text = st.text_area("Approved value or setting (JSON, optional)", value=default_value, key=f"evaluation-approved-value-{record.run_id}-{decision_id}")
+        approved_value = None
+        value_valid = True
+        if approved_value_text.strip():
+            try:
+                approved_value = json.loads(approved_value_text)
+            except json.JSONDecodeError:
+                value_valid = False
+                st.error("Approved value must be valid JSON.")
+        can_save = bool(actor.strip() and rationale.strip() and evidence_locator.strip() and verdict in {"Approve", "No-go"} and value_valid)
         if st.button("Save researcher decision", key=f"evaluation-save-decision-{record.run_id}-{decision_id}", disabled=not can_save):
             try:
                 updated, _ = coordinator.transition(
                     record.run_id, "approve_decision", decision=decision_id,
                     actor=actor, approved=verdict == "Approve", rationale=rationale,
-                    evidence_locator=evidence_locator,
+                    evidence_locator=evidence_locator, approved_value=approved_value,
                 )
                 st.success(f"Decision recorded. {len(updated.readiness_issues())} readiness decisions remain.")
                 st.rerun()
             except (ValueError, LifecycleError) as exc:
                 st.error(f"Decision was not saved: {exc}")
     else:
-        st.success("All configured readiness decisions have been recorded as approved.")
-        st.info("Formal freeze, population generation, commitment publication, and controlled execution remain separate authorized steps and are not available from this workspace in this build.")
+        if development_ui_run:
+            st.info("This development fixture contains automated approval-shaped test records. They are not researcher decisions, methodology approvals, or authority to freeze or execute the experiment.")
+        else:
+            st.success("All configured readiness decisions have been recorded as approved.")
+        st.markdown("#### Researcher decision record")
+        st.dataframe(
+            [{"Decision": name.replace("_", " ").title(), "Status": "Development fixture only" if development_ui_run else "Approved", "Proposed methodology": RESEARCH_DECISION_GUIDANCE[name]["proposal"], "Operational consequence": RESEARCH_DECISION_GUIDANCE[name]["consequence"], "Reference": RESEARCH_DECISION_GUIDANCE[name]["reference"], "Approved value": record.approvals.get(name, {}).get("approved_value") or "Not recorded", "Actor / time": f"{record.approvals[name].get('actor', 'Unknown')} · {record.approvals[name].get('recorded_at_utc', 'Unknown')}" if name in record.approvals else "Not recorded"} for name in RESEARCH_DECISIONS],
+            hide_index=True,
+        )
+        if record.stage == LifecycleStage.READY.value:
+            _render_frozen_configuration_review(st, record)
+    if record.frozen_configuration:
+        with st.expander("Frozen configuration and evidence", expanded=False):
+            st.json(record.frozen_configuration)
+    if record.stage == LifecycleStage.READY.value:
+        st.info("Readiness decisions are complete. A freeze still requires an observed model/runtime configuration and a separately typed researcher confirmation. This build has no formal recipe set, so formal generation remains blocked.")
+    elif record.stage == LifecycleStage.FROZEN.value:
+        st.warning("Generation is blocked: no formal authored recipe set is present. No population, seed, or answer key has been created.")
+    elif record.stage == LifecycleStage.SEALED.value:
+        st.markdown("#### Commitment registration")
+        st.warning("Register only after the researcher has completed the separately authorized publication procedure. This application does not publish commitments.")
+        published = st.text_input("Published reference SHA-256", key=f"evaluation-published-digest-{record.run_id}")
+        locator = st.text_input("Publication evidence locator", key=f"evaluation-publish-locator-{record.run_id}")
+        actor = st.text_input("Researcher identity", key=f"evaluation-commit-actor-{record.run_id}")
+        expected_phrase = f"REGISTER COMMITMENT {record.run_id}"
+        confirmation = st.text_input(f"Type {expected_phrase}", key=f"evaluation-commit-confirm-{record.run_id}")
+        if not development_ui_run:
+            st.error("Formal commitment registration is not authorized in this implementation handoff.")
+        if st.button("Register published commitment", key=f"evaluation-register-commitment-{record.run_id}", disabled=not (development_ui_run and published and locator and actor and confirmation == expected_phrase)):
+            try:
+                coordinator.transition(record.run_id, "register_commitment", published_sha256=published, publication_locator=locator, actor=actor)
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Commitment registration failed: {exc}")
+    elif record.stage == LifecycleStage.COMMITTED.value:
+        st.markdown("#### Controlled execution authorization")
+        st.warning("Starting execution consumes the previously registered commitment and assigns cases in the frozen ABBA order.")
+        actor = st.text_input("Researcher identity", key=f"evaluation-start-actor-{record.run_id}")
+        expected_phrase = f"START EVALUATION {record.run_id} {str(record.frozen_configuration_sha256)[:12]}"
+        confirmation = st.text_input(f"Type {expected_phrase}", key=f"evaluation-start-confirm-{record.run_id}")
+        if not development_ui_run:
+            st.error("Formal controlled execution remains unauthorized. The GUI only advances development_fixture runs in this build.")
+        if st.button("Begin controlled execution", key=f"evaluation-start-execution-{record.run_id}", disabled=not (development_ui_run and actor and confirmation == expected_phrase)):
+            try:
+                coordinator.transition(record.run_id, "start_execution", actor=actor, explicit_confirmation=confirmation, current_configuration_sha256=record.frozen_configuration_sha256)
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Execution could not begin: {exc}")
+    elif record.stage == LifecycleStage.EXECUTING.value:
+        _render_controlled_evaluation_case(st, coordinator, store, record)
+    elif record.stage == LifecycleStage.LOCKED.value:
+        st.success("All assigned invoices have terminal records. Decisions are locked.")
+        actor = st.text_input("Researcher identity for reference release", key=f"evaluation-release-actor-{record.run_id}")
+        locator = st.text_input("Release authorization evidence locator", key=f"evaluation-release-evidence-{record.run_id}")
+        expected_phrase = f"RELEASE REFERENCES {record.run_id}"
+        confirmation = st.text_input(f"Type {expected_phrase}", key=f"evaluation-release-confirm-{record.run_id}")
+        if not development_ui_run:
+            st.error("Formal reference release remains unauthorized in this implementation handoff.")
+        if st.button("Authorize reference release", key=f"evaluation-release-{record.run_id}", disabled=not (development_ui_run and actor and locator and confirmation == expected_phrase)):
+            try:
+                coordinator.transition(record.run_id, "authorize_reference_release", actor=actor, explicit_confirmation=confirmation, evidence_locator=locator)
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Reference release was not authorized: {exc}")
+    elif record.stage == LifecycleStage.RELEASED.value:
+        st.warning("Reference answers are released for verification. Scoring remains blocked until the registered commitment matches.")
+        actor = st.text_input("Researcher identity for verification", key=f"evaluation-verify-actor-{record.run_id}")
+        if st.button("Verify registered commitment", key=f"evaluation-verify-{record.run_id}", disabled=not (development_ui_run and actor)):
+            try:
+                coordinator.transition(record.run_id, "verify_released_references", actor=actor)
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Commitment verification failed: {exc}")
+    elif record.stage == LifecycleStage.VERIFIED.value:
+        st.success("Commitment verification passed. Scoring can now be explicitly authorized.")
+        actor = st.text_input("Researcher identity for scoring", key=f"evaluation-score-actor-{record.run_id}")
+        if st.button("Score locked cases and build reproducibility export", key=f"evaluation-score-{record.run_id}", disabled=not (development_ui_run and actor)):
+            try:
+                coordinator.transition(record.run_id, "score_locked_cases", actor=actor)
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Scoring was blocked: {exc}")
+    elif record.stage == LifecycleStage.SCORED.value and record.scored_export_payload:
+        st.success("Scored export is complete. The record and submitted decisions remain locked.")
+        st.markdown("#### Top-level categories")
+        st.dataframe(record.scored_export_payload.get("category_aggregation", {}).get("top_level", {}), hide_index=False)
+        st.markdown("#### Operational case types")
+        st.dataframe(record.scored_export_payload.get("category_aggregation", {}).get("operational_case_type", {}), hide_index=False)
 
     with st.expander("Lifecycle and artifact boundary", expanded=False):
         st.write("Lifecycle, reviewer, protected, terminal, and scored data are stored in one restricted local record per run. SHA-256 verifies recorded bytes and relationships; it does not establish independent evaluator custody or prevent a local administrator from inspecting protected data.")
@@ -2461,6 +2910,12 @@ def main() -> None:
     if requested_workspace in workspaces:
         st.session_state["workspace-mode"] = requested_workspace
     mode = st.sidebar.radio("Workspace", workspaces, key="workspace-mode")
+    if mode != "Evaluation (locked)":
+        try:
+            _pause_controlled_evaluation_timer(st)
+        except (OSError, ValueError, LifecycleError) as exc:
+            st.error(f"Assigned evaluation review could not be safely checkpointed: {exc}")
+            return
     if mode in {"Practice", "Model Manager"}:
         _render_ollama_readiness(st, endpoint)
     if mode not in {"Practice", "Demonstration"} and not _pause_timer_for_navigation(st):

@@ -42,6 +42,21 @@ RESEARCH_DECISIONS = (
     "evidence_and_custody_procedure",
     "interruption_and_protocol_deviation_rules",
 )
+RESEARCH_DECISION_GUIDANCE = {
+    "population_and_design": {"proposal": "24 cases; 12 matched pairs; ABBA blocks. Three top-level categories and four operational case types as clarified in Handoff 3A-R2.", "consequence": "Defines population composition, block balance, and category aggregation.", "reference": "docs/experiment-protocol.md §2; approved clarification: Handoff 3A-R2 §3"},
+    "reference_completeness_and_scoring": {"proposal": "Use complete, independently authored source-field references and the existing material-field scorer.", "consequence": "Determines reference coverage and four-outcome scoring validity.", "reference": "docs/experiment-protocol.md §§5, 8"},
+    "matching_and_exception_complexity": {"proposal": "Use the exact deterministic bands and tiers in the frozen matching specification.", "consequence": "Determines which cross-workflow cases form matched pairs.", "reference": "docs/experiment-protocol.md §2.3; matching.py"},
+    "behavioral_materiality": {"proposal": "Preserve the current provisional behavioral criteria until explicitly reviewed.", "consequence": "Determines which first-pass deviations receive materiality flags.", "reference": "behavioral.py; docs/experiment-protocol.md §§5, 8"},
+    "formal_model_and_digest": {"proposal": "Require an observed model identifier and digest plus a separately reviewed replacement policy.", "consequence": "Binds inference evidence and recovery eligibility to model identity.", "reference": "docs/experiment-protocol.md §§4, 6"},
+    "request_and_runtime_configuration": {"proposal": "Record requested settings separately from runtime-confirmed settings; unknown observations stay unavailable.", "consequence": "Bounds reproducibility claims and blocks configuration drift.", "reference": "docs/experiment-protocol.md §6"},
+    "retry_recovery_and_stopping": {"proposal": "Use the explicit finite attempt/recovery allowance in the candidate configuration.", "consequence": "Sets when replacement inference is allowed and when a case closes technically.", "reference": "docs/experiment-protocol.md §§4, 6"},
+    "terminal_failure_handling": {"proposal": "Preserve technical failures and known expenditure without correctness credit.", "consequence": "Affects attempted counts and cost numerators, not business outcomes.", "reference": "docs/experiment-protocol.md §§7, 8"},
+    "human_effort_timing_boundaries": {"proposal": "Use separately recorded active effort, review elapsed time, provider time, and client latency.", "consequence": "Defines time measurement completeness and labor allocation.", "reference": "docs/experiment-protocol.md §§4, 7"},
+    "economic_cost_assumptions": {"proposal": "Use the existing Synthetic Work Economics formulas and disclose unknown quantities.", "consequence": "Determines workflow cost and cost per correctly dispositioned outcome.", "reference": "docs/experiment-protocol.md §§7, 9"},
+    "exposure_and_reporting_thresholds": {"proposal": "Keep potential exposure separate from workflow cost and realized loss; apply the approved maximum-variance basis.", "consequence": "Determines exposure reporting without treating invoice face value as automatic loss.", "reference": "docs/experiment-protocol.md §§3, 7; prior researcher approval recorded in Handoff 2U"},
+    "evidence_and_custody_procedure": {"proposal": "Local SHA-256 and restrictive permissions are integrity aids, not independent custody.", "consequence": "Determines where and how seed/reference commitments are held and disclosed.", "reference": "docs/experiment-protocol.md §§6, 10"},
+    "interruption_and_protocol_deviation_rules": {"proposal": "Preserve interrupted evidence and record deviations; do not silently repair or rerun locked cases.", "consequence": "Determines restart eligibility and whether analysis is withheld.", "reference": "docs/experiment-protocol.md §§6, 10"},
+}
 BLOCK_SEQUENCE = ("block-1", "block-2", "block-3", "block-4")
 WORKFLOW_BY_BLOCK = {"block-1": "manual", "block-2": "agent-assisted", "block-3": "agent-assisted", "block-4": "manual"}
 TERMINAL_STATES = {"completed", "technical_failure"}
@@ -121,7 +136,7 @@ class EvaluationLifecycle:
                 issues.append(f"not approved: {decision}")
         return tuple(issues)
 
-    def approve_decision(self, decision: str, *, actor: str, approved: bool, rationale: str, evidence_locator: str) -> None:
+    def approve_decision(self, decision: str, *, actor: str, approved: bool, rationale: str, evidence_locator: str, approved_value: Any = None) -> None:
         if self.stage not in {LifecycleStage.PREPARATION.value, LifecycleStage.READY.value}:
             raise LifecycleError("research decisions are immutable after freeze")
         if decision not in RESEARCH_DECISIONS:
@@ -134,6 +149,7 @@ class EvaluationLifecycle:
         record = {
             "actor": actor.strip(), "approved": approved, "rationale": rationale.strip(),
             "evidence_locator": evidence_locator.strip(), "recorded_at_utc": _utc_now(),
+            "approved_value": _json_value(approved_value) if approved_value is not None else None,
         }
         if prior is not None:
             record["supersedes_sha256"] = sha256_commitment(prior)
@@ -220,17 +236,25 @@ class EvaluationLifecycle:
         if expected is None or (case_id, workflow_id, block_id) != (expected["case_id"], expected["workflow_id"], expected["block_id"]):
             raise LifecycleError("requested case is not the next frozen assignment")
         _require_actor(actor, "begin assigned case", case_id)
-        self.active_case = {**expected, "status": "active", "started_at_utc": _utc_now(), "checkpoints": []}
+        self.active_case = {**expected, "status": "active", "started_at_utc": _utc_now(), "checkpoints": [], "review_measurement": {"active_human_effort_ms": "0", "review_elapsed_ms": None, "elapsed_completeness": "unavailable", "timer_status": "not_started"}}
         self._record_event("begin_assigned_case", actor, {"case_id": case_id, "workflow_id": workflow_id, "block_id": block_id})
         return dict(self.active_case)
 
-    def checkpoint_active_case(self, *, status: str, actor: str, note: str = "") -> None:
+    def checkpoint_active_case(self, *, status: str, actor: str, note: str = "", review_measurement: Mapping[str, Any] | None = None) -> None:
         if self.stage != LifecycleStage.EXECUTING.value or self.active_case is None:
             raise LifecycleError("there is no active assigned case to checkpoint")
         if status not in {"paused", "interrupted", "active"}:
             raise LifecycleError("unsupported active-case checkpoint state")
         _require_actor(actor, note or status, self.active_case["case_id"])
         checkpoint = {"status": status, "timestamp_utc": _utc_now(), "note": note.strip()}
+        if review_measurement is not None:
+            measurement = _json_value(dict(review_measurement))
+            if Decimal(str(measurement.get("active_human_effort_ms", "-1"))) < 0:
+                raise LifecycleError("review effort checkpoint cannot be negative")
+            if measurement.get("review_elapsed_ms") is not None and Decimal(str(measurement["review_elapsed_ms"])) < 0:
+                raise LifecycleError("review elapsed checkpoint cannot be negative")
+            self.active_case["review_measurement"] = measurement
+            checkpoint["review_measurement"] = measurement
         self.active_case["checkpoints"].append(checkpoint)
         self.active_case["status"] = status
         self._record_event("checkpoint_assigned_case", actor, {"case_id": self.active_case["case_id"], **checkpoint})
@@ -502,12 +526,23 @@ class EvaluationLifecycle:
             reference = ReferenceAnswer.from_dict(answers[case_id])
             score = score_workflow_output(reference, output, workflow_id=terminal["workflow_id"])
             case_scores[case_id] = _json_value(score)
+        manifest = protected.get("manifest", {})
+        operational = manifest.get("category", {}) if isinstance(manifest, Mapping) else {}
+        top_level = manifest.get("top_level_category", {}) if isinstance(manifest, Mapping) else {}
+        if not top_level and operational:
+            parent = {"routine": "routine", "benign_discrepancy": "discrepancy_signals", "material_discrepancy": "discrepancy_signals", "exception": "exceptions"}
+            top_level = {case_id: parent[category] for case_id, category in operational.items() if category in parent}
+        category_aggregation = {
+            "top_level": _aggregate_category_scores(self.terminal_cases, case_scores, top_level),
+            "operational_case_type": _aggregate_category_scores(self.terminal_cases, case_scores, operational),
+        }
         score_export = {
             "run_id": self.run_id, "dataset_id": self.dataset_id,
             "frozen_configuration_sha256": self.frozen_configuration_sha256,
             "commitment": dict(self.commitment_metadata), "verification": dict(self.verification_record),
             "terminal_evidence": {key: dict(value) for key, value in sorted(self.terminal_cases.items())},
-            "case_scores": case_scores, "scoring_semantics": "existing Handoff 2 material-field scorer",
+            "case_scores": case_scores, "category_aggregation": category_aggregation,
+            "scoring_semantics": "existing Handoff 2 material-field scorer",
             "created_at_utc": _utc_now(), "custody_proven": False,
         }
         score_export["economic_reconstruction"] = self._reconstruct_economics(store, protected, answers)
@@ -861,6 +896,27 @@ def _validate_freeze_configuration(configuration: Mapping[str, Any]) -> None:
 def _require_actor(actor: str, rationale: str, evidence_locator: str) -> None:
     if not isinstance(actor, str) or not actor.strip() or not isinstance(rationale, str) or not rationale.strip() or not isinstance(evidence_locator, str) or not evidence_locator.strip():
         raise LifecycleError("an identified researcher, rationale, and evidence locator are required")
+
+
+def _aggregate_category_scores(terminals: Mapping[str, Mapping[str, Any]], scores: Mapping[str, Any], labels: Mapping[str, str]) -> dict[str, Any]:
+    """Aggregate released scores by a protected category label."""
+    result: dict[str, Any] = {}
+    for label in sorted(set(labels.values())):
+        case_ids = [case_id for case_id, category in labels.items() if category == label]
+        counts = {"correctly_accepted": 0, "correctly_escalated": 0, "incorrectly_accepted": 0, "incorrectly_escalated": 0}
+        terminal_failures = 0
+        for case_id in case_ids:
+            score = scores.get(case_id, {})
+            if terminals.get(case_id, {}).get("terminal_status") == "technical_failure":
+                terminal_failures += 1
+            outcome = score.get("outcome") if isinstance(score, Mapping) else None
+            if outcome in counts:
+                counts[outcome] += 1
+        result[label] = {
+            "assigned_cases": len(case_ids), "terminal_technical_failures": terminal_failures,
+            "scored_business_dispositions": sum(counts.values()), "outcomes": counts,
+        }
+    return result
 
 
 def _utc_now() -> str:

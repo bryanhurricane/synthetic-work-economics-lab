@@ -92,6 +92,8 @@ def test_development_population_is_seed_reproducible_balanced_and_blinded():
     ]
     assert first.manifest.workflow_assignment != changed.manifest.workflow_assignment or first.manifest.presentation_order != changed.manifest.presentation_order
     assert len(first.invoices) == len(first.references) == len(first.assignments) == 24
+    assert {label: list(first.manifest.top_level_category.values()).count(label) for label in ("routine", "discrepancy_signals", "exceptions")} == {"routine": 8, "discrepancy_signals": 8, "exceptions": 8}
+    assert {label: list(first.manifest.category.values()).count(label) for label in ("routine", "benign_discrepancy", "material_discrepancy", "exception")} == {"routine": 8, "benign_discrepancy": 4, "material_discrepancy": 4, "exception": 8}
     assert len(set(first.manifest.matching_relationships.values())) == 24
     assert [first.manifest.block_assignment[assignment.case_id] for assignment in first.assignments] == [first.manifest.block_assignment[item.case_id] for item in first.assignments]
 

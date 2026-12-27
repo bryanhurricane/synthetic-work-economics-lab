@@ -368,6 +368,7 @@ class DatasetManifest:
     block_assignment: Mapping[str, str]
     presentation_order: Mapping[str, int]
     generation_metadata: Mapping[str, Any]
+    top_level_category: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _text(self.dataset_id, "dataset_id")
@@ -380,6 +381,16 @@ class DatasetManifest:
             if any(not isinstance(value, str) or not value for value in mapping.values()): raise ValidationError(f"{name} values must be non-empty strings")
         if set(self.matching_relationships) - case_set or any(match not in case_set or case_id == match for case_id, match in self.matching_relationships.items()):
             raise ValidationError("matching relationships must reference distinct known case IDs")
+        if not self.top_level_category:
+            operational_to_top = {
+                "routine": "routine", "benign_discrepancy": "discrepancy_signals",
+                "material_discrepancy": "discrepancy_signals", "exception": "exceptions",
+            }
+            if any(value not in operational_to_top for value in self.category.values()):
+                raise ValidationError("cannot derive top-level category for an unknown operational case type")
+            object.__setattr__(self, "top_level_category", {case: operational_to_top[value] for case, value in self.category.items()})
+        if set(self.top_level_category) != case_set or any(value not in {"routine", "discrepancy_signals", "exceptions"} for value in self.top_level_category.values()):
+            raise ValidationError("top_level_category must classify every case as routine, discrepancy_signals, or exceptions")
         if any(not isinstance(v, int) or v < 1 for v in self.presentation_order.values()):
             raise ValidationError("presentation_order values must be positive integers")
         groups: dict[tuple[str, str], list[int]] = {}
@@ -396,6 +407,7 @@ class DatasetManifest:
             matching_attributes=data["matching_attributes"], matching_relationships=data["matching_relationships"],
             workflow_assignment=data["workflow_assignment"], block_assignment=data["block_assignment"],
             presentation_order=data["presentation_order"], generation_metadata=data["generation_metadata"],
+            top_level_category=data.get("top_level_category", {}),
         )
 
 
@@ -514,6 +526,13 @@ def validate_evaluation_manifest(manifest: DatasetManifest) -> None:
     expected_category_totals = {"routine": 8, "benign_discrepancy": 4, "material_discrepancy": 4, "exception": 8}
     if any(sum(category == value for value in manifest.category.values()) != count for category, count in expected_category_totals.items()):
         raise ValidationError("evaluation manifest category totals do not match the 24-case protocol")
+    expected_top_level_totals = {"routine": 8, "discrepancy_signals": 8, "exceptions": 8}
+    if any(sum(value == name for value in manifest.top_level_category.values()) != count for name, count in expected_top_level_totals.items()):
+        raise ValidationError("evaluation manifest top-level category totals do not match the approved hierarchy")
+    category_parent = {"routine": "routine", "benign_discrepancy": "discrepancy_signals", "material_discrepancy": "discrepancy_signals", "exception": "exceptions"}
+    for case_id, operational in manifest.category.items():
+        if manifest.top_level_category[case_id] != category_parent[operational]:
+            raise ValidationError("top-level category disagrees with operational case type")
     for case_id in manifest.case_ids:
         attrs = manifest.matching_attributes[case_id]
         if attrs.get("category") != manifest.category[case_id]:

@@ -300,6 +300,8 @@ class WorkbenchApplicationTests(unittest.TestCase):
             rendered.button(key="evaluation-create-preparation").click().run()
             self.assertFalse(list(rendered.exception))
             self.assertTrue(any("Researcher decisions still required" in item.value for item in rendered.markdown))
+            self.assertEqual(len(rendered.dataframe[0].value), 13)
+            self.assertTrue(all(value == "Pending" for value in rendered.dataframe[0].value["Status"]))
             store = app.EvaluationStore(evaluations)
             records = store.list_runs()
             self.assertEqual(len(records), 1)
@@ -307,6 +309,85 @@ class WorkbenchApplicationTests(unittest.TestCase):
             self.assertEqual(records[0].run_kind, "formal_evaluation")
             self.assertFalse(records[0].assignments)
             self.assertIsNone(records[0].protected_artifacts)
+
+    def test_evaluation_workspace_can_start_isolated_development_fixture_run(self):
+        import os
+        from streamlit.testing.v1 import AppTest
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        with TemporaryDirectory() as workbench, TemporaryDirectory() as evaluations, patch.dict(os.environ, {
+            "SWE_WORKBENCH_DIR": workbench, "SWE_EVALUATION_DIR": evaluations,
+            "SWE_PUBLIC_MODE": "0", "SWE_DEMONSTRATION_ONLY": "0",
+            "SWE_ENABLE_DEVELOPMENT_FIXTURE_UI": "1", "SWE_EVALUATION_MOCK_PROVIDER": "1",
+            "SWE_OLLAMA_BASE_URL": "http://127.0.0.1:1",
+        }, clear=False):
+            rendered = AppTest.from_file(str(app_path), default_timeout=30).run()
+            rendered.button(key="overview-open-evaluation-locked").click().run()
+            rendered.button(key="evaluation-start-development-rehearsal").click().run()
+            self.assertFalse(list(rendered.exception))
+            records = app.EvaluationStore(evaluations).list_runs()
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].run_kind, "development_fixture")
+            self.assertEqual(records[0].stage, app.LifecycleStage.EXECUTING.value)
+            self.assertEqual(len(records[0].assignments), 24)
+            self.assertTrue(any("automated approval-shaped test records" in item.value for item in rendered.info))
+            decisions = next(table.value for table in rendered.dataframe if "Decision" in table.value.columns)
+            self.assertTrue(all(value == "Development fixture only" for value in decisions["Status"]))
+            self.assertNotIn("discrepancy_signals", str(rendered))
+            self.assertTrue(any("Next frozen assignment" in item.value for item in rendered.markdown))
+            self.assertTrue(any("Begin next assigned invoice" == item.label for item in rendered.button))
+            rendered.text_input(key=f"evaluation-reviewer-{records[0].run_id}").set_value("Development reviewer").run()
+            next_button = next(item for item in rendered.button if item.label == "Begin next assigned invoice")
+            next_button.click().run()
+            self.assertFalse(list(rendered.exception))
+            self.assertFalse(any(item.value == "Source invoice" for item in rendered.subheader), "source display follows the explicit timing start")
+            active = app.EvaluationStore(evaluations).load(records[0].run_id)
+            material = app.EvaluationStore(evaluations).reviewer_material(active)
+            invoice = app.contract_from_dict("invoice_input", material["invoice"])
+            if active.active_case["workflow_id"] == "manual":
+                begin_review = next(item for item in rendered.button if item.label == "Begin assigned review")
+                begin_review.click().run()
+                self.assertFalse(list(rendered.exception))
+                self.assertTrue(any(item.value == "Source invoice" for item in rendered.subheader))
+                self.assertTrue(any("Check entered values" == item.label for item in rendered.button))
+                self.assertFalse(any("Submit disposition" == item.label for item in rendered.button), "disposition remains hidden until deterministic checks are reviewed")
+                prefix = f"evaluation-{records[0].run_id}-{invoice.case_id}-manual"
+                line = invoice.line_items[0]
+                entered = {
+                    f"{prefix}-supplier": invoice.supplier["name"], f"{prefix}-id": invoice.invoice_id,
+                    f"{prefix}-date": invoice.invoice_date, f"{prefix}-due-date": invoice.due_date or "",
+                    f"{prefix}-currency": invoice.currency or "", f"{prefix}-desc-0": line.description or "",
+                    f"{prefix}-item-0": line.item_id or "", f"{prefix}-qty-0": str(line.quantity or ""),
+                    f"{prefix}-price-0": str(line.unit_price or ""), f"{prefix}-amount-0": str(line.amount or ""),
+                    f"{prefix}-ordered-0": str(line.ordered_quantity or ""), f"{prefix}-shipped-0": str(line.shipment_quantity or ""),
+                    f"{prefix}-subtotal": str(invoice.subtotal or ""), f"{prefix}-tax": str(invoice.tax or ""),
+                    f"{prefix}-total": str(invoice.total or ""), f"{prefix}-po": invoice.purchase_order_id or "",
+                }
+                for key, value in entered.items():
+                    rendered.text_input(key=key).set_value(value)
+                rendered.button(key=f"{prefix}-preview").click().run()
+                self.assertTrue(any("Submit disposition" == item.label for item in rendered.button))
+                rendered.radio(key=f"{prefix}-disposition").set_value("Escalate").run()
+                rendered.session_state[f"{prefix}-reason"] = "MISSING_REQUIRED_FIELD"
+                rendered.run()
+                rendered.button(key=f"{prefix}-submit").click().run()
+            else:
+                model_input = rendered.selectbox(key=f"evaluation-mock-model-{records[0].run_id}-{invoice.case_id}")
+                model_input.set_value(model_input.options[1]).run()
+                rendered.button(key=f"evaluation-run-agent-{records[0].run_id}-{invoice.case_id}").click().run()
+                self.assertFalse(list(rendered.exception))
+                self.assertTrue(any("Provisional model output" in item.value for item in rendered.markdown))
+                prefix = f"evaluation-{records[0].run_id}-{invoice.case_id}-agent-review"
+                rendered.button(key=f"{prefix}-preview").click().run()
+                rendered.radio(key=f"{prefix}-disposition").set_value("Escalate")
+                reason_input = rendered.selectbox(key=f"{prefix}-reason")
+                if reason_input.options:
+                    reason_input.set_value(reason_input.options[1]).run()
+                rendered.button(key=f"{prefix}-submit").click().run()
+            self.assertFalse(list(rendered.exception))
+            persisted = app.EvaluationStore(evaluations).load(records[0].run_id)
+            self.assertIn(invoice.case_id, persisted.terminal_cases, [item.value for item in rendered.error])
+            self.assertEqual(persisted.terminal_cases[invoice.case_id]["terminal_status"], "completed")
+            self.assertTrue(persisted.terminal_cases[invoice.case_id]["locked"])
 
     def test_persisted_manual_completion_renders_locked_view_before_timer_or_editor(self):
         from tempfile import TemporaryDirectory

@@ -16,6 +16,7 @@ from .ollama_workflow import MODEL_OUTPUT_SCHEMA, SYSTEM_PROMPT, application_rev
 from .rules import BUSINESS_RULE_VERSION, MATCHING_SPECIFICATION, EXPOSURE_METHODOLOGY_VERSION
 from .scoring import SCORING_SEMANTICS_VERSION
 from .contracts import field_registry_contract
+from .dependency_lock import verify_dependency_lock
 
 GENERATION_VERSION = "swe-evaluation-generator-1"
 ALLOCATION_VERSION = "seeded-matched-pair-abba-v1"
@@ -65,6 +66,7 @@ def collect_frozen_configuration(
         "lifecycle": root / "src/synthetic_work_economics/experiments/invoice_processing/evaluation_lifecycle.py",
         "runtime": root / "src/synthetic_work_economics/experiments/invoice_processing/evaluation_runtime.py",
         "configuration": root / "src/synthetic_work_economics/experiments/invoice_processing/evaluation_configuration.py",
+        "dependency_lock": root / "requirements-lock.txt",
         "economics": root / "src/synthetic_work_economics/experiments/invoice_processing/economics.py",
     }
     missing = [name for name, path in source_files.items() if not path.is_file()]
@@ -73,21 +75,24 @@ def collect_frozen_configuration(
     source_hashes = {name: _file_sha256(path) for name, path in sorted(source_files.items())}
     schema_files = sorted((root / "schemas").glob("*.json"))
     schemas = {path.name: _file_sha256(path) for path in schema_files}
-    distributions = {}
-    for package in ("streamlit", "jsonschema", "pytest"):
-        try:
-            distributions[package] = importlib.metadata.version(package)
-        except importlib.metadata.PackageNotFoundError:
-            distributions[package] = "unavailable"
+    dependency_status = verify_dependency_lock(root / "requirements-lock.txt")
+    distributions = dependency_status["locked_packages"]
     pyproject = root / "pyproject.toml"
     dependency_snapshot = {
         "python": platform.python_version(),
         "distributions": distributions,
+        "lockfile_sha256": dependency_status["lock_sha256"],
+        "lockfile_verified_in_current_environment": dependency_status["verified"],
+        "lockfile_mismatches": dependency_status["mismatches"],
+        "resolved_platform": dependency_status["platform"],
+        "resolved_machine": dependency_status["machine"],
         "pyproject_toml_sha256": _file_sha256(pyproject),
-        "lockfile_status": "none-present",
-        "inventory_method": "pyproject plus selected installed distribution versions",
+        "lockfile_status": "exact-pins; environment verified" if dependency_status["verified"] else "exact-pins; environment mismatch",
+        "inventory_method": "requirements-lock.txt exact versions compared with active interpreter",
     }
-    dependency_digest = sha256_commitment(dependency_snapshot)
+    if not dependency_status["verified"]:
+        raise ValueError("active environment does not match requirements-lock.txt: " + str(dependency_status["mismatches"]))
+    dependency_digest = dependency_status["lock_sha256"]
     identity = {
         "identifier": str(getattr(model_identity, "model_name", "")),
         "digest": str(getattr(model_identity, "digest", "")),

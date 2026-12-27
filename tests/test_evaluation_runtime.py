@@ -29,6 +29,7 @@ from synthetic_work_economics.providers.base import ExecutionRecord
 from synthetic_work_economics.models import ModelIdentity
 from synthetic_work_economics.experiments.invoice_processing.workflows import field_states_from_invoice
 from synthetic_work_economics.experiments.invoice_processing.evaluation_configuration import collect_frozen_configuration
+from synthetic_work_economics.experiments.invoice_processing.dependency_lock import verify_dependency_lock
 
 
 def _fixture_output(invoice, reference, workflow_id: str) -> WorkflowOutput:
@@ -219,6 +220,11 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
     assert record.stage == LifecycleStage.SCORED.value
     assert len(export["case_scores"]) == 24
     assert export["case_scores"][technical_case["case_id"]]["scored"] is False
+    top_level = export["category_aggregation"]["top_level"]
+    operational = export["category_aggregation"]["operational_case_type"]
+    assert {key: item["assigned_cases"] for key, item in top_level.items()} == {"routine": 8, "discrepancy_signals": 8, "exceptions": 8}
+    assert {key: item["assigned_cases"] for key, item in operational.items()} == {"routine": 8, "benign_discrepancy": 4, "material_discrepancy": 4, "exception": 8}
+    assert sum(item["terminal_technical_failures"] for item in top_level.values()) == 1
     economics = export["economic_reconstruction"]["workflow_summaries"]
     assert economics["manual"]["case_count"] == 12
     assert economics["agent-assisted"]["case_count"] == 12
@@ -251,7 +257,11 @@ def test_public_coordinator_rejects_all_persistent_evaluation_operations(tmp_pat
         coordinator.create_preparation("test-protocol")
 
 
-def test_configuration_collector_records_unknown_runtime_and_observed_dirty_tree():
+def test_configuration_collector_records_unknown_runtime_and_observed_dirty_tree(monkeypatch):
+    monkeypatch.setattr(
+        "synthetic_work_economics.experiments.invoice_processing.evaluation_configuration.application_revision_metadata",
+        lambda _root: {"commit": "a" * 40, "working_tree_status": "dirty", "source": "test fixture"},
+    )
     identity = ModelIdentity("mock", "fixture-model", digest="fixture-digest", parameter_size="fixture", quantization="fixture")
     snapshot = collect_frozen_configuration(
         ".", model_identity=identity, runtime_name="mock-runtime", runtime_version=None,
@@ -269,3 +279,14 @@ def test_configuration_collector_records_unknown_runtime_and_observed_dirty_tree
     assert snapshot["runtime"]["version_status"] == "unavailable"
     assert snapshot["repository"]["working_tree_clean"] is False
     assert snapshot["matching"]["status"] == "pending_researcher_approval"
+
+
+def test_dependency_lock_exact_versions_verify_and_detect_drift(tmp_path):
+    lock = tmp_path / "requirements-lock.txt"
+    lock.write_text("pytest==9.2.0\n", encoding="utf-8")
+    observed = verify_dependency_lock(lock)
+    assert observed["verified"] is True
+    lock.write_text("pytest==0.0.1\n", encoding="utf-8")
+    drift = verify_dependency_lock(lock)
+    assert drift["verified"] is False
+    assert drift["mismatches"]["pytest"]["locked"] == "0.0.1"

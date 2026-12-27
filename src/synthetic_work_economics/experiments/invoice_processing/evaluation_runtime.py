@@ -36,6 +36,7 @@ from .verification import validate_workflow_output
 from .grounding import ground_workflow_output
 from .workflows import AgentAssistedWorkflow, ManualWorkflow, RetryPolicy, WorkflowRun
 from .ollama_workflow import application_revision_metadata
+from .dependency_lock import verify_dependency_lock
 
 
 def _now() -> str:
@@ -410,11 +411,15 @@ class ControlledWorkflowRunner:
             "lifecycle": root / "src/synthetic_work_economics/experiments/invoice_processing/evaluation_lifecycle.py",
             "runtime": root / "src/synthetic_work_economics/experiments/invoice_processing/evaluation_runtime.py",
             "configuration": root / "src/synthetic_work_economics/experiments/invoice_processing/evaluation_configuration.py",
+            "dependency_lock": root / "requirements-lock.txt",
             "economics": root / "src/synthetic_work_economics/experiments/invoice_processing/economics.py",
         }
         for name, path in source_paths.items():
             if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected.get(name):
                 raise LifecycleError(f"frozen implementation digest differs for {name}")
+        dependency_status = verify_dependency_lock(root / "requirements-lock.txt")
+        if not dependency_status["verified"] or dependency_status["lock_sha256"] != config.get("dependencies", {}).get("lock_sha256"):
+            raise LifecycleError("installed dependencies differ from the frozen dependency lock")
 
 
 class _NeverExecute:

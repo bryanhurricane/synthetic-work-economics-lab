@@ -43,9 +43,10 @@ from .verification import ValidationCheck, ValidationReport, validation_invoice_
 from .grounding import GroundingFinding, GroundingReport, ground_workflow_output, grounding_report_from_dict
 from .contracts import contract_from_dict, contract_to_dict, validate_evaluation_manifest
 from .evaluation_generation import EvaluationRecipe, GeneratedPopulation, generate_authorized_population, generate_development_fixture_population
-from .evaluation_lifecycle import EvaluationCoordinator, EvaluationLifecycle, EvaluationStore, LifecycleError, LifecycleStage, RESEARCH_DECISIONS
+from .evaluation_lifecycle import EvaluationCoordinator, EvaluationLifecycle, EvaluationStore, LifecycleError, LifecycleStage, RESEARCH_DECISIONS, RESEARCH_DECISION_GUIDANCE
 from .evaluation_runtime import ControlledCaseView, ControlledWorkflowRunner
 from .evaluation_configuration import collect_frozen_configuration
+from .dependency_lock import verify_dependency_lock
 
 __all__ = [
     "CONTRACT_VERSION", "Applicability", "Decision", "EscalationReason",
@@ -67,7 +68,8 @@ __all__ = [
     "ValidationCheck", "ValidationReport", "validation_invoice_from_output", "validate_workflow_output", "validation_report_from_dict",
     "GroundingFinding", "GroundingReport", "ground_workflow_output", "grounding_report_from_dict",
     "EvaluationRecipe", "GeneratedPopulation", "generate_authorized_population", "generate_development_fixture_population",
-    "EvaluationCoordinator", "EvaluationLifecycle", "EvaluationStore", "LifecycleError", "LifecycleStage", "RESEARCH_DECISIONS",
+    "EvaluationCoordinator", "EvaluationLifecycle", "EvaluationStore", "LifecycleError", "LifecycleStage", "RESEARCH_DECISIONS", "RESEARCH_DECISION_GUIDANCE",
     "ControlledCaseView", "ControlledWorkflowRunner",
     "collect_frozen_configuration",
+    "verify_dependency_lock",
 ]

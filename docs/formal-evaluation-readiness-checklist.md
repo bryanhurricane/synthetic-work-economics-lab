@@ -1,28 +1,38 @@
 # Formal evaluation readiness checklist
 
-**Status: not ready for formal evaluation.** Handoff 3A-R integrates a complete service-level lifecycle rehearsal using development-only fixtures and mocked providers. It does not authorize or perform formal freeze, generation, commitment publication, or execution.
+**Status: implementation candidate; independent acceptance and researcher decisions are still required.** Handoff 3A-R2 adds the researcher-facing preparation workspace and a development-fixture path. The formal freeze, formal population generation, formal commitment publication, and controlled research execution remain unauthorized and disabled in this build.
 
-| Gate | Status | Evidence / remaining work |
+| Gate | Current status | Evidence / remaining work |
 | --- | --- | --- |
-| 24-case lifecycle integration | Development rehearsal demonstrated | `tests/test_evaluation_runtime.py`; isolated temporary storage; mocked inference only. |
-| Generation and allocation | Development fixture validated | 24 cases, 12 pairs, two workflows, four six-case blocks; Handoff 3A-R's four-category composition conflicts with the current protocol's three top-level categories. Resolve before formal freeze. |
-| Complete authored references | Development source/reference parity checked | Missing source field, incorrect PO, and regular positive fixture checks; formal references do not exist. |
-| Lifecycle coordination and storage | Integrated locally | One atomic lifecycle record per transition; optimistic revision checks; local SHA-256 and permissions do not provide independent custody. |
-| Frozen configuration | Collection and execution checks integrated | Source/schema/prompt/model/runtime/settings/retry/economic evidence captured; no dependency lockfile; some runtime-confirmed settings can remain unavailable. |
-| Manual and agent workflow execution | Service-level routes demonstrated | Existing workflow classes, reviewer boundary, recovery, attempt evidence and terminal technical failure tested with mocked responses. GUI does not yet expose full case execution and finalization controls. |
-| Reference protection and release | Service-level gates demonstrated | Reviewer single-case access, pre-release export boundaries, locking, explicit release, commitment verification, scoring gate, and post-score package exercised. Local administrator can inspect local protected files. |
-| Economics and Results parity | Development reconstruction exercised | Existing Results and economics reconstruction produce fixture exports. Live provider/evidence conditions have not been verified. |
-| Researcher-facing Evaluation workspace | Preparation and decision recording integrated | Local UI creates preparation records and records evidence-backed decisions; public/demo deployments are blocked. Full lifecycle GUI actions remain unavailable. |
-| Browser and live-provider checks | Not verified | AppTest is automated application testing, not browser validation. No live Ollama run was performed in this handoff. |
-| Formal approvals | Pending | All 13 decisions in `RESEARCH_DECISIONS` need separate documented researcher decisions; protocol composition discrepancy also needs resolution. |
+| Population hierarchy | Researcher clarification integrated | Three top-level categories and four operational types are defined in `experiment-protocol.md`, manifest validation, generated metadata, and scored aggregation. The planned 24-case composition remains unchanged. |
+| 24-case lifecycle | Development rehearsal available | `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` enables an isolated `development_fixture` path; provider behavior is mocked when `SWE_EVALUATION_MOCK_PROVIDER=1`. It cannot be promoted to a formal run. |
+| Researcher decisions | 13-item approval workspace integrated | Each record includes proposal, consequence, references, current status, approved value, actor, and time. No real decision is pre-approved by this software. |
+| Dependency reproducibility | Exact version lock integrated | `requirements-lock.txt` and `dependency_lock.verify_dependency_lock` verify the active interpreter. Lock validation has been run on CPython 3.13 / macOS arm64. Other platforms, Python versions, and wheel hashes are not verified. |
+| Configuration review | Candidate inspection integrated | The UI verifies the dependency lock and displays a configuration draft when required approved values and an observed installed Ollama model are available. Runtime-unconfirmed values stay unavailable. Formal freeze is disabled in this handoff. |
+| Generation and reference protection | Development path integrated | Development-only fixtures are sealed in restricted local storage. The reviewer interface receives one assigned source invoice and assignment metadata; references and category labels are withheld until the release gate. Formal recipe generation is absent. |
+| Controlled execution | Researcher-facing development path integrated | Assignment, workflow, block, progress, reviewer input, deterministic verification, agent mock, reviewer disposition, authorized recovery, technical failure, and terminal locking use the existing coordinator and runner. |
+| Interruption and recovery | Guarded recovery and checkpoints integrated | Active-case checkpoints and attempt records persist. A restored active human timer is marked interrupted and elapsed completeness becomes unavailable. Forced process-kill behavior and independent custody are not established by local tests. |
+| Scoring and economics | Existing scorer and reconstruction reused | Scoring occurs only after authorized reference release and commitment verification. Technical-failure expenditure remains in reconstruction without disposition credit. Category summaries are included at both hierarchy levels. |
+| Public/demo restrictions | Preserved | Public and demonstration deployments return before evaluation storage is opened. Development controls are local-only and feature-flagged. |
+| Browser acceptance | Automated application checks pass; real-browser 24-case gate pending | AppTest is not browser validation. The full real-browser run must be independently rehearsed and recorded before acceptance. |
+| Formal readiness | Not established | Independent acceptance, the remaining researcher decisions, actual model/runtime approval, custody procedure, and separately authorized formal steps remain outstanding. |
 
-## Before formal evaluation
+## Researcher preparation
 
-- Resolve the protocol versus Handoff 3A-R category-composition discrepancy in the authoritative protocol.
-- Complete independent acceptance of the service lifecycle and UI limitations, including a real-browser operational rehearsal.
-- Decide whether the dependency snapshot is sufficient or provide a reproducible lock and environment record.
-- Establish independent custody, commitment publication, evaluator blinding, and interruption/recovery procedures.
-- Record all required methodology approvals with supporting evidence and independently verify actual model/runtime suitability.
-- Only after separate authorization, prepare and review a clean formal freeze candidate. Formal generation, seed creation, commitment publication, and controlled execution remain prohibited until then.
+1. Create and activate a clean Python virtual environment using the commands in `README.md`.
+2. Install `requirements-lock.txt`, install the source tree with `pip install --no-build-isolation --no-deps -e .`, run `pip check`, and run the documented dependency verification command.
+3. Start with `streamlit run app.py`. Confirm that Ollama is available at the administrator-configured `SWE_OLLAMA_BASE_URL` and inspect installed models in Model Manager. Do not treat an installed model as suitable until practice results and execution evidence have been reviewed.
+4. Open **Evaluation (locked)** and create a preparation record. Read each of the 13 decisions, its referenced protocol or implementation, and its operational consequence. Record an explicit approve or no-go with your identity, rationale, evidence locator, and approved value where needed. Saving a development fixture approval is not researcher approval.
+5. Review the candidate configuration only after its required approved values and installed model identity exist. Check exact versions with the dependency verifier; requested settings and runtime-confirmed settings are separate.
 
-This checklist describes readiness gates; it is not approval to begin evaluation.
+## Local software rehearsal
+
+The development rehearsal is only for interface and coordinator acceptance. In a dedicated local process, set `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` and `SWE_EVALUATION_MOCK_PROVIDER=1`, then start Streamlit. In the Evaluation workspace, choose **Start 24-case development-fixture rehearsal**. The helper records a distinct development run and uses a fixed development-only seed and authored fixture references. Do not treat the UI's fixture automation as methodology approval or a formal run.
+
+Assignments are shown in their recorded block order. Begin or resume the assigned case, complete the displayed manual task or select an explicitly authorized development mock model, inspect deterministic validation, and submit one final Accept/Escalate outcome. A timeout can be closed as technical failure or recovered with a permitted replacement. Once all cases are terminal, use the explicit lock action. The development-only path then supports commitment registration, release, verification, scoring, and JSON reproducibility export. This path must never be used for the actual experiment.
+
+## Future formal sequence
+
+The future authorized sequence is: researcher-approved configuration → explicit freeze → authorized generation and sealed protected references → aggregate validation → commitment export and separately evidenced publication → commitment registration → explicit execution start → assigned blocks and locked case outcomes → terminal coverage review → separately authorized reference release → commitment verification → scoring → Results/Calculator review → reproducibility export. This implementation handoff does not enable formal freeze, formal generation, commitment publication, or formal execution. No command or UI workaround should be used to bypass those gates.
+
+Before any formal action, independently review the protocol, all decision records, the exact dependency environment, model digest and runtime evidence, retry/stopping rules, human timing boundaries, reference completeness, matching, behavioral criteria, exposure assumptions, custody/blinding, and restart procedures. A local SHA-256 commitment does not prove independent custody.

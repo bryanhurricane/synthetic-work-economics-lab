@@ -16,7 +16,7 @@ The research question remains open: **Under what conditions does an agent-assist
 
 ## Quick start
 
-Python 3.11 or newer is required by the project metadata. Create and activate a virtual environment, then install the application and test dependencies:
+The project metadata requires Python 3.11 or newer. The checked dependency lock was resolved and tested with CPython 3.13 on macOS arm64; the pins can be used elsewhere when compatible wheels are available, but other platforms and Python versions are not yet validated. Create and activate a virtual environment:
 
 ```bash
 python3 -m venv .venv
@@ -32,10 +32,12 @@ source .venv/bin/activate
 .venv\Scripts\Activate.ps1
 ```
 
-Install and start the workbench:
+Install the exact locked workbench and test dependencies, install this source tree without resolving a second dependency set, verify the environment, and start the workbench:
 
 ```bash
-python -m pip install -e ".[dev,workbench]"
+python -m pip install -r requirements-lock.txt
+python -m pip install --no-build-isolation --no-deps -e .
+python -m pip check
 streamlit run app.py
 ```
 
@@ -49,7 +51,7 @@ Open the local URL printed by Streamlit. Stop the server with **Ctrl+C** in its 
 - **Practice** supports manual review and agent-assisted review. Both use the same source invoices and final Accept/Escalate boundary. A model recommendation is provisional; the human reviewer decides.
 - **Results** reconstructs recorded practice, including attempts, failures, recoveries, active human effort, costs, correctness, exposure, and evidence exports.
 - **Model Manager** can inspect the configured Ollama service and its installed models. Model installation and removal require explicit user action and are unavailable when the workbench's safety conditions are not met.
-- **Evaluation** remains locked. The practice fixtures are not the formal evaluation population.
+- **Evaluation** has a local researcher readiness workspace. It records methodology decisions and exposes a clearly labeled development-fixture rehearsal when `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1`. The fixture path is not formal research; formal freeze, population generation, and controlled evaluation remain unavailable in this implementation handoff.
 
 ## Ollama and local models
 
@@ -58,6 +60,16 @@ The Calculator, Overview, and prerecorded Demonstration work without Ollama. Age
 Install Ollama using its [official downloads](https://ollama.com/download) and OS-specific instructions. The application does not install Ollama, start its service, or download models automatically. Use Model Manager or Ollama's own tools to manage a model only when you choose to do so. No model weights are included in this repository.
 
 Token prices and local compute allocations are optional economic assumptions. They are not provider invoices. Unknown telemetry remains unknown, and a configured zero remains distinct from an unavailable value.
+
+## Dependency lock and verification
+
+`requirements-lock.txt` pins exact resolved versions for the workbench, test, and packaging environment. Verify the lock against the active interpreter with:
+
+```bash
+python -c "from synthetic_work_economics.experiments.invoice_processing.dependency_lock import verify_dependency_lock; result = verify_dependency_lock('requirements-lock.txt'); print(result); raise SystemExit(0 if result['verified'] else 1)"
+```
+
+The lock file digest and active environment match are included in a frozen-configuration candidate. A changed lock or installed package version blocks controlled execution. The lock was produced on macOS arm64 with CPython 3.13 and does not pin platform wheel hashes; cross-platform binary identity is not claimed.
 
 ## Docker
 

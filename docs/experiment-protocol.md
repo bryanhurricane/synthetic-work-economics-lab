@@ -22,28 +22,35 @@ Accepted-Outcome Cost is an existing concept used in this experiment, not a newl
 2. Experimental design
 2.1 Evaluation population
 The evaluation consists of 24 unique synthetic invoices. Each workflow processes its own 12 cases.
-Category	Manual	Agent-assisted	Cases per workflow
-Routine	4	4	4
-Discrepancy signals	4	4	4
-Exception	4	4	4
-Total	12	12	12
+Top-level category	Manual	Agent-assisted	Total
+Routine	4	4	8
+Discrepancy signals	4	4	8
+Exceptions	4	4	8
+Total	12	12	24
 The discrepancy-signal category deliberately contains both acceptable variation and genuine discrepancies. This tests whether a workflow can distinguish an unusual condition from an actual business-rule violation.
 Expected disposition composition
-Category	Cases per workflow	Expected Accept	Expected Escalate
+Top-level category	Cases per workflow	Expected Accept	Expected Escalate
 Routine	4	4	0
 Discrepancy signals	4	2	2
-Exception	4	0	4
+Exceptions	4	0	4
 Total	12	6	6
 The expected disposition composition is part of the experimental design, not a distribution inferred from real-world invoice populations.
-Category definitions
+Category hierarchy
+The three top-level categories are Routine, Discrepancy signals, and Exceptions. Discrepancy signals contains two operational case types: benign variation and material discrepancy. This hierarchy makes the 24-case design explicit without changing its population composition.
+
+Top-level category	Operational case type	Total cases	Manual	Agent-assisted
+Routine	Routine	8	4	4
+Discrepancy signals	Benign variation	4	2	2
+Discrepancy signals	Material discrepancy	4	2	2
+Exceptions	Requires further action	8	4	4
+Total		24	12	12
+
 Routine
 Complete, internally consistent invoices with standard line items and no material discrepancy.
 Discrepancy signals
-Four cases per workflow:
-•	Two benign variances that are acceptable under the predefined business rules.
-•	Two material discrepancies that require escalation.
+Four cases per workflow: two benign variances that are acceptable under predefined business rules and two material discrepancies that require escalation.
 A documented partial shipment billed below the original purchase order amount is one example of a benign variance, provided partial fulfillment is permitted and the invoiced quantity and amount reconcile with the documented shipment.
-Exception
+Exceptions
 Cases involving ambiguous line items, missing required information, conflicting business conditions, or other predefined circumstances requiring additional verification or escalation.
 The reference answers define the expected disposition for every case. Category membership alone does not substitute for case-level scoring.
 2.2 Workflow comparison
@@ -74,11 +81,7 @@ A case outside the predefined matching tolerances must be regenerated or rematch
 Matching improves comparability. It does not establish statistical equivalence.
 2.4 Execution blocks
 Each workflow's 12 cases are divided into two six-case blocks.
-Every block contains:
-•	Two routine cases.
-•	Two discrepancy-signal cases.
-•	Two exception cases.
-Each discrepancy-signal pair contains one benign variance and one material discrepancy. Consequently, each block has three expected Accept and three expected Escalate outcomes.
+Every block contains two Routine cases, one benign-variation case, one material-discrepancy case, and two Exceptions. In top-level aggregation this is two Routine, two Discrepancy signals, and two Exceptions. Each block has three expected Accept and three expected Escalate outcomes.
 The execution order is:
 1.	Manual block 1.
 2.	Agent-assisted block 1.

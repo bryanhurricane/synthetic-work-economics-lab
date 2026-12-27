@@ -2,7 +2,7 @@
 
 ## Python setup
 
-The package metadata requires Python 3.11 or newer. From the repository root:
+The project metadata requires Python 3.11 or newer. The exact pins in `requirements-lock.txt` were resolved and verified in CPython 3.13 on macOS arm64. Other Python versions and native platforms remain unverified. From the repository root:
 
 ```bash
 python3 -m venv .venv
@@ -11,10 +11,12 @@ python3 -m venv .venv
 Activate the environment (`source .venv/bin/activate` on macOS/Linux or `.venv\Scripts\Activate.ps1` in Windows PowerShell), then install:
 
 ```bash
-python -m pip install -e ".[dev,workbench]"
+python -m pip install -r requirements-lock.txt
+python -m pip install --no-build-isolation --no-deps -e .
+python -m pip check
 ```
 
-Run the application with `streamlit run app.py`. Stop it with Ctrl+C. Run tests with `python -m pytest -q`.
+Verify exact pins before launch with `python -c "from synthetic_work_economics.experiments.invoice_processing.dependency_lock import verify_dependency_lock; r=verify_dependency_lock('requirements-lock.txt'); print(r); raise SystemExit(0 if r['verified'] else 1)"`. Run the application with `streamlit run app.py`. Stop it with Ctrl+C. Run tests with `python -m pytest -q`.
 
 ## Local session storage
 
@@ -36,4 +38,6 @@ The Dockerfile is included but no Docker engine was available for this extractio
 
 ## Public and evaluation boundaries
 
-The public-mode and evaluation controls are part of the application. Practice fixtures are authored synthetic cases; evaluation remains locked and no formal artifacts are included. A clean install starts with empty local session storage and does not import any researcher's historical records.
+The local Evaluation workspace records researcher decisions and lifecycle readiness. It does not expose formal freeze, formal generation, or formal execution in this implementation handoff. A clearly labeled software-only fixture lifecycle can be enabled for local acceptance rehearsal with `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` and mocked model review with `SWE_EVALUATION_MOCK_PROVIDER=1`. Do not use those settings for research.
+
+Public and demonstration deployments return before evaluation storage is opened. A clean install starts with empty local session storage and does not import any researcher's historical records. A dependency lock match establishes exact installed package versions for the lock's resolved environment; it does not establish identical wheels or behavior across operating systems.

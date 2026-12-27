@@ -42,6 +42,12 @@ BLOCK_WORKFLOWS = {
     "block-3": "agent-assisted",
     "block-4": "manual",
 }
+OPERATIONAL_TO_TOP_LEVEL = {
+    "routine": "routine",
+    "benign_discrepancy": "discrepancy_signals",
+    "material_discrepancy": "discrepancy_signals",
+    "exception": "exceptions",
+}
 
 
 @dataclass(frozen=True)
@@ -362,11 +368,13 @@ def _generate_population(
         block_assignment=block_assignment, presentation_order=presentation_order,
         generation_metadata={
             "generator_version": GENERATOR_VERSION,
+            "category_hierarchy_version": "three-top-level-four-operational-v1",
             "artifact_class": artifact_class,
             "seed_sha256": hashlib.sha256(seed).hexdigest(),
             "frozen_configuration_sha256": frozen_configuration_sha256,
             "matching_policy_status": "requires_approved_freeze",
         },
+        top_level_category={case_id: OPERATIONAL_TO_TOP_LEVEL[category] for case_id, category in categories.items()},
     )
     validate_evaluation_manifest(manifest)
     assignments = tuple(
