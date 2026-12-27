@@ -107,6 +107,8 @@ def render_sensitivity_heatmap(
                 "review": format_review(point.human_review_expenditure),
                 "cost": float(point.cost_per_accepted_outcome) if point.cost_per_accepted_outcome is not None else None,
                 "cell": format_currency(point.cost_per_accepted_outcome, precision=4),
+                "cell_label": ("★ " if point.acceptance_rate == baseline.acceptance_rate and point.human_review_expenditure == baseline.human_review_expenditure else "") + format_currency(point.cost_per_accepted_outcome, precision=4),
+                "baseline_label": "Baseline scenario" if point.acceptance_rate == baseline.acceptance_rate and point.human_review_expenditure == baseline.human_review_expenditure else "Modeled scenario",
                 "outcomes": point.accepted_outcomes,
                 "baseline": point.acceptance_rate == baseline.acceptance_rate and point.human_review_expenditure == baseline.human_review_expenditure,
             })
@@ -118,13 +120,18 @@ def render_sensitivity_heatmap(
         color=alt.Color("cost:Q", title="USD per outcome", scale=alt.Scale(scheme="viridis")),
         stroke=alt.condition("datum.baseline", alt.value("#f59e0b"), alt.value("#ffffff")),
         strokeWidth=alt.condition("datum.baseline", alt.value(4), alt.value(1)),
-        tooltip=[alt.Tooltip("acceptance:N", title=rate_axis_label), alt.Tooltip("review:N", title=selected_review_label), alt.Tooltip("cell:N", title="USD per outcome"), alt.Tooltip("outcomes:Q", title=outcome_label)],
+        tooltip=[alt.Tooltip("acceptance:N", title=rate_axis_label), alt.Tooltip("review:N", title=selected_review_label), alt.Tooltip("cell:N", title="USD per outcome"), alt.Tooltip("outcomes:Q", title=outcome_label), alt.Tooltip("baseline_label:N", title="Scenario role")],
     )
-    labels = alt.Chart(chart_data).mark_text(fontSize=12, color="white", stroke="#111827", strokeWidth=0.7).encode(
-        x=alt.X("acceptance:O", sort=rate_labels), y=alt.Y("review:O", sort=review_labels), text="cell:N",
+    labels = alt.Chart(chart_data).mark_text(fontSize=13, fontWeight="bold", color="white", stroke="#111827", strokeWidth=1.25).encode(
+        x=alt.X("acceptance:O", sort=rate_labels), y=alt.Y("review:O", sort=review_labels), text="cell_label:N",
     )
     st.altair_chart((cells + labels).properties(height=300), width="stretch")
-    st.caption("Sequential viridis scale: darker cells indicate lower unit cost; brighter cells indicate higher cost. The amber outline marks the exact baseline. Select a row and column to inspect a scenario.")
+    st.caption("Numeric labels use a dark outline for contrast across the color scale. Darker cells indicate lower unit cost; brighter cells indicate higher cost. The ★ marker and amber outline identify the baseline. Select a row and column to inspect a scenario.")
+    with st.expander("Heatmap values and baseline marker", expanded=False):
+        st.dataframe(
+            [{"Outcome rate": item["acceptance"], "Review expenditure": item["review"], "Cost per outcome": item["cell"], "Modeled outcomes": item["outcomes"], "Scenario role": item["baseline_label"]} for item in heatmap_data],
+            hide_index=True, width="stretch",
+        )
     rate_index = rate_labels.index(chosen_rate_label)
     review_index = review_labels.index(chosen_review_label)
     selected = matrix[review_index][rate_index]
@@ -244,6 +251,7 @@ def _two_way_sensitivity(st, *, published_example: bool, recorded_session: bool)
     st.markdown("### Two-way acceptance and review sensitivity")
     st.warning("Illustrative sensitivity analysis. Not experimental findings.")
     st.caption("Generated outputs are not necessarily accepted outcomes, and accepted outcomes are not independently verified correctness. Rejected outputs and failed work remain in expenditure. Lower cost alone does not establish dependable work, assurance, realized value, or actual vendor billing; potential exposure is not realized loss.")
+    st.caption("The grid varies a modeled acceptance/outcome rate and reviewer expenditure while holding generated-output count and fixed non-review expenditure constant. A recorded-session base remains a scenario input; changed settings are counterfactuals, not additional observations.")
     recorded_context = st.session_state.get("sensitivity-recorded-context")
     if recorded_session and not recorded_context:
         st.info("This grid is a separate hypothetical analysis. Recorded case attempts and human labor are not treated as generated-output and review-spend quantities in this model.")

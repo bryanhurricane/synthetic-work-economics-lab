@@ -45,6 +45,7 @@ class FakeStreamlit:
         self.button_calls = []
         self.radio_calls = []
         self.messages = []
+        self.captions = []
         self.text_input_defaults = []
         self.metrics = []
         self.charts = []
@@ -55,7 +56,7 @@ class FakeStreamlit:
     def subheader(self, *args, **kwargs): pass
     def metric(self, *args, **kwargs): self.metrics.append((args, kwargs))
     def markdown(self, *args, **kwargs): pass
-    def caption(self, *args, **kwargs): pass
+    def caption(self, *args, **kwargs): self.captions.append(args[0] if args else "")
     def write(self, *args, **kwargs): self.writes.append(args)
     def table(self, *args, **kwargs): pass
     def dataframe(self, *args, **kwargs): self.dataframes.append(args)
@@ -112,6 +113,11 @@ class WorkbenchApplicationTests(unittest.TestCase):
             app._store()
             store_type.assert_called_once_with(str(expected))
 
+    def test_evaluation_run_classification_keeps_development_and_formal_records_distinct(self):
+        self.assertEqual(app._evaluation_run_classification("development_fixture"), "Development fixture / rehearsal (not a formal evaluation)")
+        self.assertEqual(app._evaluation_run_classification("formal_evaluation"), "Formal evaluation lifecycle record")
+        self.assertEqual(app._evaluation_run_classification("unexpected"), "Unrecognized lifecycle record")
+
     def _submit_after_check(self, invoice, workflow_id, *, prefix, initial=None, disposition="Accept", reason=None, secondary=None, reviewer_notes="", widget_values=None):
         state = {}
         defaults = {
@@ -137,8 +143,10 @@ class WorkbenchApplicationTests(unittest.TestCase):
         output, action = app._output_editor(checked, invoice, workflow_id, initial=initial, attention_fields=set(initial.fields) if initial else None, key_prefix=prefix)
         self.assertIsNone(output)
         self.assertEqual(checked.radio_calls[0][1]["index"], None, "neither disposition may be preselected")
+        self.assertIn("No disposition is selected. Choose Accept or Escalate before submitting.", checked.captions)
         submitted = FakeStreamlit(disposition=disposition, submit=True, reason=reason, secondary=secondary, session_state=state, widget_values=widget_values)
         output, action = app._output_editor(submitted, invoice, workflow_id, initial=initial, attention_fields=set(initial.fields) if initial else None, key_prefix=prefix)
+        self.assertIn(f"Selected disposition: {disposition}. You can change it before submitting.", submitted.captions)
         return output, action, submitted, state
 
     def test_all_authored_practice_invoices_render_contract_fields(self):
@@ -246,7 +254,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
             self.assertTrue(any("Dependable work is the unit of measurement." in item.value for item in rendered.subheader))
             overview_markdown = "\n".join(item.value for item in rendered.markdown)
             overview_text = overview_markdown + "\n" + "\n".join(item.value for item in rendered.info)
-            self.assertIn("Familiarity with Dokimasia is not required", overview_text)
+            self.assertIn("no prior familiarity is required", overview_text)
             self.assertIn("bounded execution, deterministic verification, source grounding, preserved evidence, and human decision authority", overview_text)
             self.assertIn("Picture It: Four Golden Girls, One Checkbook", overview_markdown)
             self.assertIn("https://www.linkedin.com/pulse/picture-four-golden-girls-one-checkbook-bryan-hill-3aiae/", overview_markdown)
@@ -344,6 +352,9 @@ class WorkbenchApplicationTests(unittest.TestCase):
             self.assertTrue(all(value == "Development fixture only" for value in decisions["Status"]))
             self.assertNotIn("discrepancy_signals", str(rendered))
             self.assertTrue(any("Next frozen assignment" in item.value for item in rendered.markdown))
+            self.assertTrue(any("Development fixture / rehearsal (not a formal evaluation)" in item.value for item in rendered.markdown))
+            self.assertIn("Lifecycle stage", str(rendered))
+            self.assertIn("Controlled Execution", str(rendered))
             self.assertTrue(any("Begin next assigned invoice" == item.label for item in rendered.button))
             rendered.text_input(key="evaluation-reviewer-identity").set_value("Development reviewer").run()
             next_button = next(item for item in rendered.button if item.label == "Begin next assigned invoice")
@@ -376,6 +387,10 @@ class WorkbenchApplicationTests(unittest.TestCase):
                     rendered.text_input(key=key).set_value(value)
                 rendered.button(key=f"{prefix}-preview").click().run()
                 self.assertTrue(any("Submit disposition" == item.label for item in rendered.button))
+                self.assertIsNone(rendered.radio(key=f"{prefix}-disposition").value)
+                self.assertTrue(any("No disposition is selected" in item.value for item in rendered.caption))
+                rendered.radio(key=f"{prefix}-disposition").set_value("Accept").run()
+                self.assertTrue(any("Selected disposition: Accept" in item.value for item in rendered.caption))
                 rendered.radio(key=f"{prefix}-disposition").set_value("Escalate").run()
                 rendered.session_state[f"{prefix}-reason"] = "MISSING_REQUIRED_FIELD"
                 rendered.run()
@@ -1241,6 +1256,17 @@ class WorkbenchApplicationTests(unittest.TestCase):
         self.assertIsNone(reviewed)
         self.assertIsNone(action)
         self.assertTrue(any(level == "error" and "Accept is blocked" in str(args) for level, args in fake.messages))
+        escalated, escalation, _, _ = self._submit_after_check(
+            invoice, "manual", prefix="po-threshold-escalate", initial=initial,
+            disposition="Escalate", reason="BUSINESS_RULE_CONFLICT", widget_values={
+                "po-threshold-escalate-qty-0": "1", "po-threshold-escalate-price-0": "900.00",
+                "po-threshold-escalate-amount-0": "900.00", "po-threshold-escalate-subtotal": "900.00",
+                "po-threshold-escalate-tax": "0.00", "po-threshold-escalate-total": "900.00",
+                "po-threshold-escalate-po": "",
+            },
+        )
+        self.assertIsNotNone(escalated)
+        self.assertEqual(escalation, "Escalate", "mandatory failures block unsafe acceptance but retain escalation")
 
     def test_streamlit_app_test_reviewer_controls_retain_and_score_fabricated_optional_po(self):
         import os

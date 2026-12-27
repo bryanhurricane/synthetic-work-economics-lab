@@ -259,6 +259,15 @@ def test_sensitivity_heatmap_keeps_small_nonzero_per_outcome_cost_visible():
         fixed_expenditure=Decimal("0.0004"), baseline_rate=Decimal("1"),
         baseline_review_expenditure=Decimal("0"),
     )
-    values = ui.charts[0].to_dict()["data"]["values"]
+    specification = ui.charts[0].to_dict()
+    values = specification["data"]["values"]
     assert any(item["cell"] == "$0.00004" for item in values)
     assert all(item["cell"] != "$0.0000" for item in values)
+    baseline = next(item for item in values if item["baseline"])
+    assert baseline["cell_label"] == "★ $0.00004"
+    assert baseline["baseline_label"] == "Baseline scenario"
+    assert specification["layer"][1]["mark"]["stroke"] == "#111827"
+    assert specification["layer"][1]["mark"]["fontWeight"] == "bold"
+    assert "amber outline" in ui.captions[-3]
+    accessible_rows = next(rows for rows in ui.tables if rows and "Scenario role" in rows[0])
+    assert any(row["Scenario role"] == "Baseline scenario" and row["Cost per outcome"] == "$0.00004" for row in accessible_rows)

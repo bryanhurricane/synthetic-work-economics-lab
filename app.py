@@ -755,8 +755,11 @@ def _output_editor(st, invoice, workflow_id: str, *, initial: WorkflowOutput | N
     notes_editor = getattr(st, "text_area", st.text_input)
     reviewer_notes = notes_editor("Reviewer notes (optional)", value="", key=f"{key_prefix}-reviewer-notes")
     st.markdown("#### Final disposition")
-    st.caption("Choose one action. Neither decision is preselected.")
     disposition = st.radio("Disposition", [Decision.ACCEPT.value, Decision.ESCALATE.value], index=None, key=f"{key_prefix}-disposition", horizontal=True)
+    if disposition is None:
+        st.caption("No disposition is selected. Choose Accept or Escalate before submitting.")
+    else:
+        st.caption(f"Selected disposition: {disposition}. You can change it before submitting.")
     action = Decision(disposition) if disposition else None
     reason = None
     secondary_reasons: tuple[EscalationReason, ...] = ()
@@ -2581,10 +2584,9 @@ def _render_model_manager(st) -> None:
 def _overview(st, workspaces: list[str]) -> None:
     """Render the offline laboratory introduction without creating a session."""
     st.subheader("Dependable work is the unit of measurement.")
-    st.markdown("An interactive research laboratory for investigating the economics of dependable human–AI workflows.")
-    st.write("Generating an output is not the same as completing useful work. Verification, correction, computational resources, human judgment, and operational risk all influence whether delegation creates economic value.")
-    st.write("This laboratory explores those relationships through deterministic economic calculations, synthetic invoice-processing workflows, local language models, and inspectable assurance mechanisms. It investigates when delegation produces dependable and economically valuable outcomes; it does not assume that automation is inherently more economical.")
-    st.info("The laboratory incorporates behavioral assurance principles developed through Dokimasia, an experimental framework for examining agent behavior within defined operational boundaries. Here, those principles appear as bounded execution, deterministic verification, source grounding, preserved evidence, and human decision authority. Familiarity with Dokimasia is not required to use this laboratory.")
+    st.markdown("An interactive laboratory for studying the economics of dependable human–AI workflows.")
+    st.write("Generated output is not necessarily useful work. Verification, correction, compute, human judgment, and operational risk shape delegation economics; the laboratory does not assume automation is cheaper.")
+    st.info("This laboratory applies selected behavioral assurance principles developed through Dokimasia: bounded execution, deterministic verification, source grounding, preserved evidence, and human decision authority. It is not a complete implementation of Dokimasia, and no prior familiarity is required.")
 
     questions = st.columns(2)
     with questions[0].container(border=True):
@@ -2595,7 +2597,7 @@ def _overview(st, workspaces: list[str]) -> None:
         st.write("What level of model capability is sufficient to produce dependable outcomes within a specified assurance environment?")
 
     st.markdown("### How invoice work moves through the laboratory")
-    st.caption("Manual and model-assisted paths use the same source evidence and deterministic business checks. The reference answer is kept for post-submission scoring.")
+    st.caption("Manual and model-assisted paths use the same source evidence and deterministic business checks. Only post-submission scoring uses the isolated reference answer.")
     source = st.container(border=True)
     with source:
         st.markdown("**1 · Original invoice and supporting evidence**")
@@ -2626,7 +2628,7 @@ def _overview(st, workspaces: list[str]) -> None:
         st.markdown("**4 · Post-submission measurement**")
         st.caption("Independent practice-reference scoring, economic measurement, and preserved workflow evidence.")
     st.info("The model proposes. Deterministic code validates. The human decides.")
-    st.caption("A correctly escalated invoice is successful work when the available evidence or rules require further review; approval is not the only successful disposition.")
+    st.caption("Correct acceptance and correct escalation are both productive dispositions when supported by the evidence. Acceptance alone does not establish correctness; the reference-scored outcomes distinguish correctly approved, correctly escalated, and correctly dispositioned work.")
 
     st.markdown("### Explore the laboratory")
     st.caption("Choose a pathway. These actions use the existing workspace navigation and do not create experimental records.")
@@ -2766,6 +2768,14 @@ def _render_frozen_configuration_review(st, record, coordinator: EvaluationCoord
         st.error(f"Configuration candidate could not be assembled: {exc}")
 
 
+def _evaluation_run_classification(run_kind: str) -> str:
+    if run_kind == "development_fixture":
+        return "Development fixture / rehearsal (not a formal evaluation)"
+    if run_kind == "formal_evaluation":
+        return "Formal evaluation lifecycle record"
+    return "Unrecognized lifecycle record"
+
+
 def _render_evaluation_workspace(st) -> None:
     st.subheader("Controlled evaluation · readiness workspace")
     if _public_mode() or _demonstration_only():
@@ -2887,19 +2897,27 @@ def _render_evaluation_workspace(st) -> None:
                                         st.error(f"Live development rehearsal could not start: {exc}")
         return
 
+    def run_display_label(run_id: str) -> str:
+        item = next((candidate for candidate in runs if candidate.run_id == run_id), None)
+        if item is None:
+            return run_id
+        classification = _evaluation_run_classification(item.run_kind)
+        stage = item.stage.replace("_", " ").title()
+        return f"{run_id} · {classification} · {stage}"
+
     selected_run = st.selectbox(
         "Evaluation lifecycle record", [item.run_id for item in runs],
-        format_func=lambda run_id: next((f"{run_id} · {item.run_kind.replace('_', ' ')} · {item.stage.replace('_', ' ')}" for item in runs if item.run_id == run_id), run_id),
+        format_func=run_display_label,
         key="evaluation-selected-run",
     )
     record = next(item for item in runs if item.run_id == selected_run)
     readiness = record.readiness_issues()
-    progress = st.columns(4)
-    progress[0].metric("Lifecycle stage", record.stage.replace("_", " ").title())
-    progress[1].metric("Run class", "Development fixture" if record.run_kind == "development_fixture" else "Formal evaluation")
-    progress[2].metric("Terminal cases", f"{len(record.terminal_cases)} / 24")
+    classification = _evaluation_run_classification(record.run_kind)
     next_assignment = record._next_assignment()
-    progress[3].metric("Next block", next_assignment["block_id"] if next_assignment else ("Complete" if record.assignments else "Not generated"))
+    next_block = next_assignment["block_id"] if next_assignment else ("Complete" if record.assignments else "Not generated")
+    st.markdown(f"**Lifecycle stage:** {record.stage.replace('_', ' ').title()}")
+    st.markdown(f"**Run classification:** {classification}")
+    st.markdown(f"**Terminal cases:** {len(record.terminal_cases)} / 24  ·  **Next block:** {next_block}")
     if next_assignment:
         st.caption(f"Frozen sequence position {len(record.terminal_cases) + 1} of 24 · next workflow {next_assignment['workflow_id']} · block {next_assignment['block_id']}")
     development_ui_run = record.run_kind == "development_fixture"

@@ -100,6 +100,7 @@ def test_calculator_heatmap_renders_updates_and_resets_without_persisting_record
     rendered.radio(key="workspace-mode").set_value("Economics Calculator").run()
     assert not list(rendered.exception), [item.value for item in rendered.exception]
     assert any("Illustrative sensitivity analysis. Not experimental findings." in item.value for item in rendered.warning)
+    assert any("varies a modeled acceptance/outcome rate and reviewer expenditure" in item.value for item in rendered.caption)
     assert any(item.label == "Cost per accepted outcome" and item.value == "$2.0000" for item in rendered.metric)
 
     rendered.select_slider(key="sensitivity-selected-rate").set_value("20%").run()
