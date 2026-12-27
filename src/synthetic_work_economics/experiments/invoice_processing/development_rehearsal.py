@@ -85,6 +85,7 @@ def _development_configuration(
     model_identity: ModelIdentity | None = None,
     replacement_identities: tuple[ModelIdentity, ...] = (),
     requested_settings: dict[str, Any] | None = None,
+    economic_assumptions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     primary = model_identity or ModelIdentity("mock", "mock-development-model", digest="mock-development-digest", parameter_size="fixture", quantization="fixture")
     replacements = replacement_identities or (
@@ -108,7 +109,7 @@ def _development_configuration(
         "runtime_confirmed_settings": {"status": "unavailable", "settings": None},
         "retry_policy": {"max_attempts": 2, "max_retries": 1, "recovery_reasons": ["invalid_output", "timeout"]},
         "human_effort": {"status": "development fixture; not a measurement"},
-        "economics": {"hourly_labor_rate": "60", "currency": "USD", "inference_cost_basis": "unknown", "compute_cost_per_second": None},
+        "economics": economic_assumptions or {"hourly_labor_rate": "60", "currency": "USD", "inference_cost_basis": "unknown", "compute_cost_per_second": None},
         "serialization": {"commitment_algorithm": "SHA-256 development fixture"},
     }
 
@@ -118,6 +119,7 @@ def start_development_rehearsal(
     model_identity: ModelIdentity | None = None,
     replacement_identities: tuple[ModelIdentity, ...] = (),
     requested_settings: dict[str, Any] | None = None,
+    economic_assumptions: dict[str, Any] | None = None,
 ) -> EvaluationLifecycle:
     """Advance only an explicitly development-fixture run through start."""
     record = coordinator.create_preparation(protocol_version, development_fixture=True)
@@ -127,7 +129,7 @@ def start_development_rehearsal(
             approved=True, rationale="Development-only automation; this is not methodology approval.",
             evidence_locator="development-fixture rehearsal code",
         )
-    configuration = _development_configuration(model_identity, replacement_identities, requested_settings)
+    configuration = _development_configuration(model_identity, replacement_identities, requested_settings, economic_assumptions)
     if model_identity is not None:
         configuration["retry_policy"] = {"max_attempts": 1 + len(replacement_identities), "max_retries": len(replacement_identities), "recovery_reasons": ["invalid_output", "timeout"]}
     record, config_hash = coordinator.transition(

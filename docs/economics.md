@@ -19,6 +19,8 @@ The application separates cases attempted, model execution attempts, completed b
 
 Technical failures contribute measured expenditure when cost evidence is complete, but receive no disposition or correctness credit. Unknown or incomplete required cost telemetry withholds a complete total while preserving known subtotals. Zero is reported only when the evidence establishes zero; it is not a substitute for missing data.
 
+Controlled Ollama attempts use only the economic assumptions stored in that run's frozen configuration. The supported inference-cost bases are `unknown`, `local_compute_allocation` (frozen currency and cost per second), and `illustrative_token_pricing` (explicit input/output rates per million tokens keyed to exact provider, model identifier, and digest). Replacement models require their own exact token profile. Profiles and local allocations are assumptions, not provider invoices; missing native telemetry remains unknown. A zero rate is distinct from an absent rate. Alternative pricing bases are not added to the selected basis. The development-only live rehearsal can record these assumptions explicitly and defaults to `unknown`; those inputs do not approve research methodology.
+
 ## Calculator modes
 
 The published example is an authored illustration. Hypothetical scenarios expose their assumptions and sensitivity. Recorded-session analysis reconstructs practice evidence and permits separate what-if assumptions without modifying the source session. Exports identify their provenance and remain distinct from raw session files.

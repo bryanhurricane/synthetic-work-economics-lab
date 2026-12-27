@@ -62,7 +62,7 @@ from synthetic_work_economics.economics.costs import calculate_labor_cost
 from synthetic_work_economics.economics.workbench import render_economics_calculator
 from synthetic_work_economics.models import ModelIdentity
 from synthetic_work_economics.experiments.invoice_processing.economics import reconstruct_session_economics
-from synthetic_work_economics.experiments.invoice_processing.evaluation_runtime import ControlledWorkflowRunner
+from synthetic_work_economics.experiments.invoice_processing.evaluation_runtime import ControlledWorkflowRunner, frozen_executor_costing
 from synthetic_work_economics.experiments.invoice_processing.development_rehearsal import start_development_rehearsal
 from synthetic_work_economics.experiments.invoice_processing.workflows import AgentExecution
 from synthetic_work_economics.experiments.invoice_processing.ollama_workflow import SYSTEM_PROMPT, AgentOutputError
@@ -329,13 +329,11 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
                 if choice and installed is None:
                     st.error("The configured model identifier and digest are not both present in the local inventory. No substitute is selected.")
                 if installed is not None:
-                    requested = frozen.get("requested_inference_settings", {})
-                    identity = ModelIdentity("ollama", installed.name, digest=installed.digest, parameter_size=installed.parameter_size, quantization=installed.quantization)
-                    executor = OllamaAgentExecutor(
-                        OllamaProvider(OllamaClient(base_url=endpoint, timeout_seconds=int(requested.get("timeout_seconds", 180)))),
-                        installed.name, model_identity=identity, timeout_seconds=int(requested.get("timeout_seconds", 180)),
-                        context_window=requested.get("context_window"), seed=requested.get("seed"),
-                    )
+                    try:
+                        executor = _controlled_ollama_executor(record, installed, endpoint)
+                    except LifecycleError as exc:
+                        st.error(f"Frozen economic assumptions do not authorize this execution: {exc}")
+                        executor = None
                 st.caption("Live inference is restricted to the exact model digest recorded for this development fixture; runtime-effective context and seed remain unconfirmed unless the provider reports them.")
         elif not is_dev:
             st.info("Formal execution requires the exact model identity and digest in the frozen configuration to be present in the administrator-configured local Ollama inventory. No substitute or mock provider is available.")
@@ -462,6 +460,23 @@ def _practice_agent_executor(provider, model, settings: Mapping[str, Any], assum
         cost_profile=profile, timeout_seconds=int(settings.get("ollama_timeout_seconds", 180)),
         inference_cost_basis=costing_basis, context_window=settings.get("ollama_context_window"),
         seed=settings.get("ollama_seed"),
+    )
+
+
+def _controlled_ollama_executor(record, installed_model, endpoint: str) -> OllamaAgentExecutor:
+    """Build a controlled executor from frozen model, runtime, and cost inputs."""
+    requested = (record.frozen_configuration or {}).get("requested_inference_settings", {})
+    identity = ModelIdentity(
+        "ollama", installed_model.name, digest=installed_model.digest,
+        parameter_size=installed_model.parameter_size, quantization=installed_model.quantization,
+    )
+    costing_basis, compute_assumptions, cost_profile = frozen_executor_costing(record, identity)
+    timeout = int(requested.get("timeout_seconds", 180))
+    return OllamaAgentExecutor(
+        OllamaProvider(OllamaClient(base_url=endpoint, timeout_seconds=timeout)), installed_model.name,
+        model_identity=identity, timeout_seconds=timeout, cost_assumptions=compute_assumptions,
+        cost_profile=cost_profile, inference_cost_basis=costing_basis,
+        context_window=requested.get("context_window"), seed=requested.get("seed"),
     )
 
 
@@ -2788,24 +2803,64 @@ def _render_evaluation_workspace(st) -> None:
                             if inventory:
                                 labels = [f"{item.name} · {item.digest}" for item in inventory]
                                 primary_label = st.selectbox("Development model", ["Choose an installed model", *labels], key="evaluation-live-primary")
-                                replacements_selected = st.multiselect("Explicitly approved development replacements", labels, key="evaluation-live-replacements")
+                                replacements_selected = st.multiselect("Explicitly approved development replacements", [item for item in labels if item != st.session_state.get("evaluation-live-primary")], key="evaluation-live-replacements")
                                 live_timeout = st.number_input("Development request timeout (seconds)", min_value=1, max_value=600, value=180, step=1, key="evaluation-live-timeout")
                                 live_context_enabled = st.checkbox("Set development context window", value=False, key="evaluation-live-context-enabled")
                                 live_context = st.number_input("Development context window (tokens)", min_value=1, max_value=1048576, value=8192, step=256, disabled=not live_context_enabled, key="evaluation-live-context")
                                 live_seed_enabled = st.checkbox("Set development inference seed", value=False, key="evaluation-live-seed-enabled")
                                 live_seed = st.number_input("Development inference seed", min_value=0, max_value=2147483647, value=0, step=1, disabled=not live_seed_enabled, key="evaluation-live-seed")
+                                development_cost_mode = st.selectbox(
+                                    "Development inference-cost basis", ["Unknown (default)", "Illustrative local-compute allocation", "Illustrative token pricing"],
+                                    key="evaluation-live-cost-mode",
+                                    help="Development-only assumptions are frozen into this rehearsal. They are not research approval or measured vendor expenditure.",
+                                )
+                                development_currency = st.text_input("Development cost currency", value="USD", key="evaluation-live-cost-currency")
+                                development_compute_rate = None
+                                development_token_rates = {}
+                                if development_cost_mode == "Illustrative local-compute allocation":
+                                    development_compute_rate = st.text_input("Illustrative local compute cost per second", value="0", key="evaluation-live-compute-rate", help="Enter zero only when the development assumption is explicitly zero. This is an allocation, not an Ollama invoice.")
+                                elif development_cost_mode == "Illustrative token pricing":
+                                    st.caption("Enter explicit per-million-token rates for each selected model. No preset or vendor rate is inferred.")
+                                    selected_cost_models = [primary_label, *replacements_selected] if primary_label != "Choose an installed model" else list(replacements_selected)
+                                    for model_label in selected_cost_models:
+                                        safe_model_key = hashlib.sha256(model_label.encode()).hexdigest()[:10]
+                                        cost_columns = st.columns(2)
+                                        development_token_rates[model_label] = (
+                                            cost_columns[0].text_input(f"{model_label} input cost / million tokens", value="0", key=f"evaluation-live-input-rate-{safe_model_key}"),
+                                            cost_columns[1].text_input(f"{model_label} output cost / million tokens", value="0", key=f"evaluation-live-output-rate-{safe_model_key}"),
+                                        )
                                 if st.button("Start live-model development rehearsal", key="evaluation-start-live-development", disabled=primary_label == "Choose an installed model"):
                                     try:
                                         primary_info = inventory[labels.index(primary_label)]
                                         primary_identity = ModelIdentity("ollama", primary_info.name, digest=primary_info.digest, parameter_size=primary_info.parameter_size, quantization=primary_info.quantization)
                                         replacement_identities = tuple(ModelIdentity("ollama", item.name, digest=item.digest, parameter_size=item.parameter_size, quantization=item.quantization) for label in replacements_selected for item in inventory if label == f"{item.name} · {item.digest}")
                                         run_settings = {"temperature": 0, "num_predict": 1600, "timeout_seconds": int(live_timeout), "context_window": int(live_context) if live_context_enabled else None, "seed": int(live_seed) if live_seed_enabled else None}
+                                        cost_basis = {"Unknown (default)": "unknown", "Illustrative local-compute allocation": "local_compute_allocation", "Illustrative token pricing": "illustrative_token_pricing"}[development_cost_mode]
+                                        if not development_currency.strip():
+                                            raise ValueError("Development cost currency must be non-empty.")
+                                        economics = {"hourly_labor_rate": "60", "currency": development_currency.strip(), "inference_cost_basis": cost_basis, "compute_cost_per_second": None}
+                                        if cost_basis == "local_compute_allocation":
+                                            rate = Decimal(development_compute_rate.strip())
+                                            if not rate.is_finite() or rate < 0:
+                                                raise ValueError("Local-compute rate must be a finite non-negative decimal.")
+                                            economics["local_compute_assumptions"] = {"currency": development_currency.strip(), "cost_per_second": str(rate), "notes": "Explicit development-only illustrative local-compute allocation; not measured vendor expenditure."}
+                                            economics["compute_cost_per_second"] = str(rate)
+                                        elif cost_basis == "illustrative_token_pricing":
+                                            model_identities = (primary_identity, *replacement_identities)
+                                            profiles = []
+                                            for identity in model_identities:
+                                                input_rate = Decimal(development_token_rates[f"{identity.model_name} · {identity.digest}"][0].strip())
+                                                output_rate = Decimal(development_token_rates[f"{identity.model_name} · {identity.digest}"][1].strip())
+                                                if any(not rate.is_finite() or rate < 0 for rate in (input_rate, output_rate)):
+                                                    raise ValueError("Token rates must be finite non-negative decimals.")
+                                                profiles.append({"provider": identity.provider, "identifier": identity.model_name, "digest": identity.digest, "currency": development_currency.strip(), "input_rate_per_million_tokens": str(input_rate), "output_rate_per_million_tokens": str(output_rate), "rate_source": "user-defined", "is_illustrative": True, "notes": "Explicit development-only illustrative token pricing; not vendor pricing or measured expenditure."})
+                                            economics["model_cost_profiles"] = profiles
                                         version = "development-fixture-protocol-sha256:" + hashlib.sha256((Path(__file__).resolve().parent / "docs" / "experiment-protocol.md").read_bytes()).hexdigest()
-                                        record = start_development_rehearsal(coordinator, protocol_version=version, actor="development fixture automation", model_identity=primary_identity, replacement_identities=replacement_identities, requested_settings=run_settings)
+                                        record = start_development_rehearsal(coordinator, protocol_version=version, actor="development fixture automation", model_identity=primary_identity, replacement_identities=replacement_identities, requested_settings=run_settings, economic_assumptions=economics)
                                         st.session_state["evaluation-selected-run"] = record.run_id
                                         st.success("Isolated live-provider development rehearsal started. This is not a formal run or model approval.")
                                         st.rerun()
-                                    except (OSError, ValueError, LifecycleError) as exc:
+                                    except (OSError, ValueError, InvalidOperation, LifecycleError) as exc:
                                         st.error(f"Live development rehearsal could not start: {exc}")
         return
 

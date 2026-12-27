@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
+from types import SimpleNamespace
 
 from test_evaluation_generation import _development_recipes
 from test_evaluation_lifecycle import _configuration
@@ -32,6 +36,9 @@ from synthetic_work_economics.experiments.invoice_processing.workflows import fi
 from synthetic_work_economics.experiments.invoice_processing.evaluation_configuration import collect_frozen_configuration
 from synthetic_work_economics.experiments.invoice_processing.dependency_lock import verify_dependency_lock
 from synthetic_work_economics.experiments.invoice_processing.development_rehearsal import start_development_rehearsal
+from synthetic_work_economics.experiments.invoice_processing.evaluation_runtime import frozen_executor_costing
+from synthetic_work_economics.experiments.invoice_processing.measurement import inference_cost_from_record
+import app
 
 
 def _fixture_output(invoice, reference, workflow_id: str) -> WorkflowOutput:
@@ -299,7 +306,7 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
                 record.run_id, actor="synthetic reviewer", current_configuration_sha256=config_hash,
                 active_human_effort_ms=Decimal("400"), elapsed_ms=Decimal("600"),
                 reason="Mock attempts exhausted in development rehearsal.",
-                active_effort_completeness="partial",
+                active_effort_completeness="complete",
             )
             continue
         else:
@@ -321,6 +328,10 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
     assert sum(item["workflow_id"] == "agent-assisted" for item in record.assignments) == 12
     assert record.terminal_cases[technical_case["case_id"]]["terminal_status"] == "technical_failure"
     assert len(record.terminal_cases[recovery_case["case_id"]]["evidence"]["execution_attempts"]) == 2
+    recovery_attempts = record.terminal_cases[recovery_case["case_id"]]["evidence"]["execution_attempts"]
+    assert [item["inference_cost"] for item in recovery_attempts] == ["0.005", "0.01"]
+    technical_attempts = record.terminal_cases[technical_case["case_id"]]["evidence"]["execution_attempts"]
+    assert [item["inference_cost"] for item in technical_attempts] == ["0.004", "0.006"]
     assert record._next_assignment() is None
     assert record.protected_artifacts["protected"]["reference_answers"]
     for terminal in record.terminal_cases.values():
@@ -353,12 +364,16 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
     assert economics["agent-assisted"]["case_count"] == 12
     assert economics["agent-assisted"]["attempt_count"] == 14
     assert economics["agent-assisted"]["technical_failure_count"] == 1
+    assert economics["agent-assisted"]["cost_complete"] is True
+    assert economics["agent-assisted"]["total_workflow_cost"] is not None
+    assert economics["agent-assisted"]["correctly_dispositioned_count"] > 0
+    assert economics["agent-assisted"]["cost_per_correctly_dispositioned"] is not None
     assert economics["manual"]["total_workflow_cost"] is None
     assert Decimal(economics["manual"]["known_cost_subtotal"]) > 0
     assert economics["manual"]["cost_complete"] is False
-    assert economics["agent-assisted"]["total_workflow_cost"] is None
+    assert economics["agent-assisted"]["total_workflow_cost"] == "0.4000000000000000000000000000"
     assert Decimal(economics["agent-assisted"]["known_cost_subtotal"]) > 0
-    assert economics["agent-assisted"]["cost_complete"] is False
+    assert economics["agent-assisted"]["cost_complete"] is True
     partial_record = record.terminal_cases[partial_effort_case]
     assert partial_record["evidence"]["review_interval"]["effort_completeness"] == "partial"
     measures = export["economic_reconstruction"]["derived_case_measurements"]["manual"]
@@ -508,6 +523,75 @@ def test_live_development_executor_binds_exact_model_and_optional_zero_seed(tmp_
         model_identity=primary, timeout_seconds=180, context_window=4096, seed=0,
     )
     ControlledWorkflowRunner._assert_executor_matches_frozen(record, executor)
+
+
+@pytest.mark.parametrize("basis, economics, expected_cost", [
+    ("local_compute_allocation", {"currency": "USD", "inference_cost_basis": "local_compute_allocation", "local_compute_assumptions": {"currency": "USD", "cost_per_second": "0.04", "notes": "fixture"}}, Decimal("0.00048")),
+    ("local_compute_allocation", {"currency": "USD", "inference_cost_basis": "local_compute_allocation", "local_compute_assumptions": {"currency": "USD", "cost_per_second": "0", "notes": "confirmed zero"}}, Decimal("0")),
+    ("illustrative_token_pricing", {"currency": "USD", "inference_cost_basis": "illustrative_token_pricing", "model_cost_profiles": [{"provider": "ollama", "identifier": "frozen-model:latest", "digest": "sha256:frozen", "currency": "USD", "input_rate_per_million_tokens": "1", "output_rate_per_million_tokens": "2", "rate_source": "user-defined", "is_illustrative": True, "notes": "development fixture"}]}, Decimal("0.0002")),
+    ("unknown", {"currency": "USD", "inference_cost_basis": "unknown"}, None),
+])
+def test_controlled_production_executor_uses_frozen_cost_basis_and_rates(tmp_path, basis, economics, expected_cost):
+    from synthetic_work_economics.providers.base import ExecutionRecord
+
+    identity = ModelIdentity("ollama", "frozen-model:latest", digest="sha256:frozen", parameter_size="4B", quantization="Q4_K_M")
+    store = EvaluationStore(tmp_path / f"frozen-{basis}")
+    coordinator = EvaluationCoordinator(store)
+    record = start_development_rehearsal(
+        coordinator, protocol_version="development-only-costing", actor="fixture automation",
+        model_identity=identity, economic_assumptions={"hourly_labor_rate": "60", **economics},
+    )
+    installed = SimpleNamespace(name=identity.model_name, digest=identity.digest, parameter_size=identity.parameter_size, quantization=identity.quantization)
+    executor = app._controlled_ollama_executor(record, installed, "http://127.0.0.1:11434")
+    assert executor.inference_cost_basis == basis
+    ControlledWorkflowRunner._assert_executor_matches_frozen(record, executor)
+    if basis != "unknown":
+        defaulted = replace(executor, inference_cost_basis="unknown", cost_assumptions=None, cost_profile=None)
+        with pytest.raises(LifecycleError, match="inference-cost basis"):
+            ControlledWorkflowRunner._assert_executor_matches_frozen(record, defaulted)
+    execution = ExecutionRecord(
+        provider_id="ollama", provider_model_id=identity.model_name, model_display_name=identity.model_name,
+        model_version_or_digest=identity.digest, input_tokens=120, output_tokens=40,
+        input_token_source="provider_native", output_token_source="provider_native",
+        prompt_eval_duration_ms=Decimal("4"), generation_duration_ms=Decimal("8"), total_duration_ms=Decimal("12"),
+        load_duration_ms=Decimal("0"), status="completed", timestamp_utc="2026-12-27T00:00:00Z",
+        workload_id="fixture-case", run_id="fixture-run", response_text="{}",
+    )
+    assert inference_cost_from_record(execution, executor.cost_assumptions, executor.cost_profile, "USD", executor.inference_cost_basis) == expected_cost
+    missing = replace(execution, input_tokens=None, output_tokens=None, total_duration_ms=None)
+    assert inference_cost_from_record(missing, executor.cost_assumptions, executor.cost_profile, "USD", executor.inference_cost_basis) is None
+    if basis == "local_compute_allocation":
+        altered = replace(executor, cost_assumptions=type(executor.cost_assumptions)("USD", Decimal("0.05"), "tampered"))
+        with pytest.raises(LifecycleError, match="local-compute assumptions"):
+            ControlledWorkflowRunner._assert_executor_matches_frozen(record, altered)
+    elif basis == "illustrative_token_pricing":
+        altered = replace(executor, cost_profile=replace(executor.cost_profile, output_rate_per_million_tokens=Decimal("9")))
+        with pytest.raises(LifecycleError, match="pricing profile"):
+            ControlledWorkflowRunner._assert_executor_matches_frozen(record, altered)
+
+
+def test_frozen_token_profile_is_selected_by_replacement_identity(tmp_path):
+    primary = ModelIdentity("ollama", "primary:latest", digest="sha256:primary", parameter_size="4B", quantization="Q4_K_M")
+    replacement = ModelIdentity("ollama", "replacement:latest", digest="sha256:replacement", parameter_size="8B", quantization="Q4_K_M")
+    economics = {
+        "currency": "USD", "inference_cost_basis": "illustrative_token_pricing",
+        "model_cost_profiles": [
+            {"provider": "ollama", "identifier": primary.model_name, "digest": primary.digest, "currency": "USD", "input_rate_per_million_tokens": "1", "output_rate_per_million_tokens": "2"},
+            {"provider": "ollama", "identifier": replacement.model_name, "digest": replacement.digest, "currency": "USD", "input_rate_per_million_tokens": "3", "output_rate_per_million_tokens": "4"},
+        ],
+    }
+    store = EvaluationStore(tmp_path / "replacement-profile")
+    record = start_development_rehearsal(
+        EvaluationCoordinator(store), protocol_version="development-only-costing", actor="fixture automation",
+        model_identity=primary, replacement_identities=(replacement,), economic_assumptions=economics,
+    )
+    basis, assumptions, profile = frozen_executor_costing(record, replacement)
+    assert basis == "illustrative_token_pricing"
+    assert assumptions is None
+    assert profile.model_identity == replacement
+    assert profile.input_rate_per_million_tokens == Decimal("3")
+    with pytest.raises(LifecycleError, match="one exact profile"):
+        frozen_executor_costing(record, ModelIdentity("ollama", replacement.model_name, digest="sha256:other"))
 
 
 def test_configuration_collector_records_unknown_runtime_and_observed_dirty_tree(monkeypatch):

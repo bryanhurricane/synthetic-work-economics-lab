@@ -10,7 +10,7 @@ import hashlib
 import uuid
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -36,6 +36,13 @@ from .verification import validate_workflow_output
 from .grounding import ground_workflow_output
 from .workflows import AgentAssistedWorkflow, ManualWorkflow, RetryPolicy, WorkflowRun
 from .ollama_workflow import application_revision_metadata
+from .measurement import (
+    INFERENCE_COST_BASIS_LOCAL_COMPUTE,
+    INFERENCE_COST_BASIS_TOKEN_PRICING,
+    INFERENCE_COST_BASIS_UNKNOWN,
+    LocalComputeCostAssumptions,
+)
+from ...models import ModelCostProfile
 from .dependency_lock import verify_dependency_lock
 
 
@@ -59,6 +66,62 @@ def _raw_provider_record(record: Any) -> dict[str, Any] | None:
     if record is None:
         return None
     return _jsonable(record)
+
+
+def frozen_executor_costing(record: EvaluationLifecycle, model_identity: Any) -> tuple[str, LocalComputeCostAssumptions | None, ModelCostProfile | None]:
+    """Resolve only the exact cost assumptions bound into a run's frozen config."""
+    economics = (record.frozen_configuration or {}).get("economics", {})
+    if not isinstance(economics, Mapping):
+        raise LifecycleError("frozen economic assumptions are malformed")
+    basis = economics.get("inference_cost_basis", INFERENCE_COST_BASIS_UNKNOWN)
+    currency = economics.get("currency", "USD")
+    if not isinstance(currency, str) or not currency.strip():
+        raise LifecycleError("frozen economic currency is missing")
+    if basis == INFERENCE_COST_BASIS_UNKNOWN:
+        return basis, None, None
+    if basis == INFERENCE_COST_BASIS_LOCAL_COMPUTE:
+        local = economics.get("local_compute_assumptions")
+        if local is None:
+            # Read the established legacy field without changing its meaning.
+            local = {"currency": currency, "cost_per_second": economics.get("compute_cost_per_second")}
+        if not isinstance(local, Mapping) or local.get("cost_per_second") is None:
+            raise LifecycleError("frozen local-compute basis has no configured per-second rate")
+        try:
+            rate = Decimal(str(local["cost_per_second"]))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise LifecycleError("frozen local-compute rate is invalid") from exc
+        if not rate.is_finite() or rate < 0 or local.get("currency", currency) != currency:
+            raise LifecycleError("frozen local-compute currency or rate is invalid")
+        return basis, LocalComputeCostAssumptions(currency, rate, str(local.get("notes", ""))), None
+    if basis == INFERENCE_COST_BASIS_TOKEN_PRICING:
+        profiles = economics.get("model_cost_profiles", ())
+        if not isinstance(profiles, (list, tuple)):
+            raise LifecycleError("frozen model-cost profiles are malformed")
+        matches = [item for item in profiles if isinstance(item, Mapping) and
+                   (item.get("provider"), item.get("identifier"), item.get("digest")) ==
+                   (getattr(model_identity, "provider", None), getattr(model_identity, "model_name", None), getattr(model_identity, "digest", None))]
+        if len(matches) != 1:
+            raise LifecycleError("frozen token-pricing basis requires one exact profile for this model identity")
+        item = matches[0]
+        if item.get("currency") != currency or item.get("input_rate_per_million_tokens") is None or item.get("output_rate_per_million_tokens") is None:
+            raise LifecycleError("frozen token-pricing profile must provide both rates in the frozen currency")
+        if not isinstance(item.get("is_illustrative", False), bool):
+            raise LifecycleError("frozen token-pricing illustrative flag must be boolean")
+        try:
+            profile = ModelCostProfile(
+                model_identity=model_identity, currency=currency,
+                input_rate_per_million_tokens=Decimal(str(item["input_rate_per_million_tokens"])),
+                output_rate_per_million_tokens=Decimal(str(item["output_rate_per_million_tokens"])),
+                rate_source=str(item.get("rate_source", "user-defined")),
+                is_illustrative=bool(item.get("is_illustrative", False)),
+                effective_date=str(item.get("effective_date", "")),
+                profile_version=str(item.get("profile_version", "1.0")),
+                notes=str(item.get("notes", "")),
+            )
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise LifecycleError("frozen token-pricing profile is invalid") from exc
+        return basis, None, profile
+    raise LifecycleError("frozen inference-cost basis is unsupported")
 
 
 @dataclass(frozen=True)
@@ -371,6 +434,13 @@ class ControlledWorkflowRunner:
             raise LifecycleError("executor timeout differs from the frozen requested timeout")
         if getattr(executor, "context_window", None) != requested.get("context_window") or getattr(executor, "seed", None) != requested.get("seed"):
             raise LifecycleError("executor context-window or seed differs from frozen requested settings")
+        basis, compute_assumptions, token_profile = frozen_executor_costing(record, identity)
+        if getattr(executor, "inference_cost_basis", INFERENCE_COST_BASIS_UNKNOWN) != basis:
+            raise LifecycleError("executor inference-cost basis differs from frozen economics")
+        if getattr(executor, "cost_assumptions", None) != compute_assumptions:
+            raise LifecycleError("executor local-compute assumptions differ from frozen economics")
+        if getattr(executor, "cost_profile", None) != token_profile:
+            raise LifecycleError("executor model-pricing profile differs from frozen economics")
         if requested.get("temperature") != 0 or requested.get("num_predict") != 1600:
             raise LifecycleError("current Ollama adapter does not implement the frozen temperature or generation budget")
         prompt = getattr(executor, "system_prompt", None)
