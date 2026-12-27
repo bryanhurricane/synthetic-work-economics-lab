@@ -494,4 +494,4 @@ Protected evaluation records are created only by the authorized lifecycle and st
 
 9. Implementation and publication boundary
 
-Implementation handoff planning and the proposed article outline are maintained separately in `implementation-and-publication-plan.md`. They do not alter the population, case composition, workflow order, scoring, economic definitions, or evidence-custody requirements specified here. Publication requires completed execution and analysis; anticipated outcomes must not be presented as findings.
+Implementation handoff planning and the proposed article outline are maintained as internal project records outside the current release-candidate documentation. They do not alter the population, case composition, workflow order, scoring, economic definitions, or evidence-custody requirements specified here. Publication requires completed execution and analysis; anticipated outcomes must not be presented as findings.

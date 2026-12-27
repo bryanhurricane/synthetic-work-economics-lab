@@ -15,7 +15,7 @@
 - Authored synthetic invoice inputs and practice reference answers, the scenario example, and JSON schemas.
 - Docker configuration, Streamlit theme, Python project metadata, Apache 2.0 license, and applicable NOTICE.
 - The governing pre-execution experiment protocol.
-- Standalone README, architecture/economics/deployment guides, citation metadata, and this provenance record.
+- Standalone README, architecture/economics/deployment guides, researcher readiness checklist, security status, citation metadata, and this provenance record.
 
 ## Excluded material
 
@@ -36,17 +36,17 @@
 - Subsequent standalone maintenance gave the lab a separate default session directory (`~/.synthetic-work-economics-lab/workbench`) and added a regression test; it does not read, migrate, or modify the parent's session directory.
 - This pre-release review added the research-status notice and contribution guidance. No scoring, economic formula, matching, or materiality rule changed.
 
-## Independently validated baseline
+## Historical baseline and current software validation
 
-The source commit passed 272 tests and 12 subtests in the parent repository. In the companion, clean installation and the complete automated suite passed with 273 tests and 12 subtests after the session-isolation change. AppTest coverage exercises the Overview, Calculator, Demonstration, practice workflows, Results, and session-management paths. Headless browser smoke testing reached Streamlit's connected loading shell but did not verify a fully rendered interactive browser session. No successful live-provider run is claimed. These checks establish bounded software validation, not controlled experimental readiness.
+The source commit passed 272 tests and 12 subtests in the parent repository. The 273-test companion count recorded before Handoff 3C is a historical snapshot. The Handoff 3C clean-environment suite passed 294 tests and 12 subtests. AppTest coverage exercises the Overview, Calculator, Demonstration, practice workflows, Results, and session-management paths. Headless Chrome rendered the Overview and the captured page was inspected. No successful live-provider run is claimed. These checks establish bounded software validation, not controlled experimental readiness.
 
 ## Known limitations and pending prerequisites
 
 - Docker execution and native Windows/Linux operation are not verified in this companion environment. ARM64 Docker execution is not claimed.
-- No controlled evaluation artifacts are present or generated. Evaluation remains locked.
+- No formal evaluation artifacts are present or generated. Evaluation lifecycle actions remain coordinator-gated; this repository state does not represent an authorized freeze or run.
 - Researcher approval of matching/materiality criteria and an explicit model/configuration choice remain separate gates. No freeze is declared.
 - Practice references and scripted demonstrations support software validation only. Their timings and outcomes are not experimental findings.
 
 ## Standalone maintenance note
 
-The source-lineage section above describes the extraction boundary. Since extraction, the standalone repository has added internal handoff notes and development-fixture screenshots under `docs/`. These files are retained for implementation traceability but are not automatically part of a proposed public reproducibility package. See `docs/public-documentation-inventory.md` for the release-inventory proposal. No formal population or research evidence is stored here.
+The source-lineage section above describes the extraction boundary. Internal handoff reports, development screenshots, and implementation-planning files have been removed from the current release-candidate tree after a checksum-verified archive was created and retained separately by the project custodian. No formal population or research evidence is stored here.

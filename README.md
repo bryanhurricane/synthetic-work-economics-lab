@@ -73,6 +73,8 @@ python -c "from synthetic_work_economics.experiments.invoice_processing.dependen
 
 The lock file digest and active environment match are included in a frozen-configuration candidate. A changed lock or installed package version blocks controlled execution. The lock was produced on macOS arm64 with CPython 3.13 and does not pin platform wheel hashes; cross-platform binary identity is not claimed.
 
+Current advisory status and the remaining Pillow limitation are documented in [Security and dependency status](docs/security.md).
+
 ## Docker
 
 The repository includes a Dockerfile and a persistent `/data/workbench` volume. A basic local launch is:
