@@ -2,6 +2,12 @@
 
 **From Generated Output to Accepted Work: A Small Experiment in the Economics of Agentic Workflows**
 
+> **Research status: Pre-release**
+>
+> This laboratory is an open, independently developed research environment for exploring the economics of dependable agent-assisted work. The practice workflows, illustrative calculator, and assurance mechanisms are available for exploration, reproduction, and community feedback.
+>
+> The controlled experiment has not yet been executed. Practice observations do not constitute formal experimental findings. A versioned research release and associated reproducibility artifacts are planned following controlled execution and analysis.
+
 This standalone laboratory explores when an agent-assisted workflow can produce dependable operational work more economically than a manual alternative. Its unit of interest is correctly dispositioned work: an invoice accepted when it is supportable, or escalated when it requires further review.
 
 Generated output, approved work, and correctly dispositioned work are different quantities. A fluent model response does not by itself establish that an invoice is correct, safe to approve, or economically valuable. The laboratory keeps extraction, deterministic validation, human disposition, reference scoring, measured effort, compute, and financial exposure visible as separate evidence.
@@ -94,7 +100,7 @@ python -m pytest -q
 
 The suite uses synthetic fixtures and mocked provider responses. Passing tests are software checks, not live-model validation or controlled experimental results. Session evidence can be downloaded from Results; inspect the source session and its assumptions before interpreting a derived export.
 
-Defect reports and proposed changes should include a reproducible synthetic case, expected behavior, observed behavior, and the relevant measurement or safety boundary. Proposals for alternative safeguards, models, and experimental configurations are welcome, but changes to scoring, matching, or behavioral materiality require researcher review before they are treated as protocol decisions.
+Defect reports and proposed changes should include a reproducible synthetic case, expected behavior, observed behavior, and the relevant measurement or safety boundary. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidance.
 
 ## License and citation
 

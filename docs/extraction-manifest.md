@@ -14,7 +14,7 @@ Source: parent commit `279c9691e06f008b638656ebaeecb07dd2134830`. Extraction use
 - `pyproject.toml`, `Dockerfile`, `.dockerignore`, `.gitignore`, `.streamlit/config.toml`
 - `LICENSE`, `NOTICE`
 - `docs/experiment-protocol.md`
-- New standalone `README.md`, `docs/architecture.md`, `docs/economics.md`, `docs/deployment.md`, `docs/extraction-manifest.md`, `PROVENANCE.md`, and `CITATION.cff`
+- New standalone `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, `docs/economics.md`, `docs/deployment.md`, `docs/extraction-manifest.md`, `PROVENANCE.md`, and `CITATION.cff`
 
 ## Excluded paths and material
 
