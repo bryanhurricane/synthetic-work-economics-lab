@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from decimal import Decimal
 
@@ -12,73 +13,16 @@ from synthetic_work_economics.experiments.invoice_processing.contracts import co
 from synthetic_work_economics.experiments.invoice_processing.evaluation_generation import (
     EvaluationRecipe,
     generate_development_fixture_population,
+    load_authored_recipe_file,
     validate_reference_completeness,
 )
+from synthetic_work_economics.experiments.invoice_processing.matching import matching_attributes_match
 from synthetic_work_economics.experiments.invoice_processing.contracts import InvoiceInput, ReferenceAnswer
 
 
 def _development_recipes() -> tuple[EvaluationRecipe, ...]:
-    recipes: list[EvaluationRecipe] = []
-    category_pairs = (("routine", 4), ("benign_discrepancy", 2), ("material_discrepancy", 2), ("exception", 4))
-    for category, pair_count in category_pairs:
-        for pair_index in range(pair_count):
-            pair_key = f"fixture-pair-{category}-{pair_index}"
-            for side in ("a", "b"):
-                invoice_id = f"DEV-{category[:3].upper()}-{pair_index:02d}-{side}"
-                if category == "exception":
-                    total, amount, price, po, decision, reason = "1200.00", "1200.00", "1200.00", None, "Escalate", "BUSINESS_RULE_CONFLICT"
-                elif category == "material_discrepancy":
-                    total, amount, price, po, decision, reason = "115.00", "115.00", "100.00", None, "Escalate", "ARITHMETIC_DISCREPANCY"
-                else:
-                    total, amount, price, po, decision, reason = "100.00", "100.00", "100.00", None, "Accept", None
-                source = {
-                    "schema_version": "1.0", "case_id": "development-placeholder",
-                    "supplier": {"name": f"Development Supplier {category} {pair_index} {side}"},
-                    "invoice_id": invoice_id, "invoice_date": "2026-12-01",
-                    "due_date": None,
-                    "line_items": [{"item_id": f"dev-{pair_index}-{side}", "description": "Synthetic fixture component", "quantity": "1", "unit_price": price, "amount": amount, "ordered_quantity": None, "shipment_quantity": None, "ambiguous": False}],
-                    "subtotal": total, "tax": "0.00", "total": total, "currency": "USD", "purchase_order_id": po,
-                    "supporting_documents": [],
-                }
-                applicability = "applicable" if category == "exception" else "waived"
-                source_values = {
-                    "supplier.name": source["supplier"]["name"], "invoice_id": invoice_id,
-                    "invoice_date": source["invoice_date"], "due_date": None, "line_items": 1,
-                    "line_items[0].description": "Synthetic fixture component", "line_items[0].quantity": "1",
-                    "line_items[0].unit_price": price, "line_items[0].amount": amount,
-                    "line_items[0].item_id": source["line_items"][0]["item_id"],
-                    "line_items[0].ordered_quantity": None, "line_items[0].shipment_quantity": None,
-                    "line_items[0].ambiguous": False,
-                    "subtotal": total, "tax": "0.00", "total": total, "currency": "USD", "purchase_order_id": None,
-                    "supporting_documents": [],
-                }
-                classifications = {
-                    "due_date": {"classification": "conditionally_required", "applicability": "waived", "reason": "Development fixture has no due date."},
-                    "purchase_order_id": {"classification": "conditionally_required", "applicability": applicability, **({"reason": "Development fixture PO applicability"} if applicability == "waived" else {})},
-                    "supporting_documents": {"classification": "conditionally_required", "applicability": "waived", "reason": "Development fixture requires no supporting documents."},
-                }
-                reference = {
-                    "schema_version": "1.0", "case_id": "development-reference-placeholder",
-                    "expected_source_values": source_values,
-                    "field_classifications": classifications,
-                    "expected_validation_results": [],
-                    "expected_business_rule_triggers": [reason] if reason else [],
-                    "expected_primary_escalation_reason": reason,
-                    "expected_secondary_escalation_reasons": [], "expected_disposition": decision,
-                    "financial_attributes": {"invoice_total_value": total, "identified_discrepancy_amount": "15.00" if category == "material_discrepancy" else (None if category == "exception" else "0.00")},
-                }
-                severity = {"routine": "none", "benign_discrepancy": "low", "material_discrepancy": "high", "exception": "high"}[category]
-                attrs = {
-                    "category": category, "discrepancy_subtype": category,
-                    "expected_disposition": decision, "invoice_total": Decimal(total),
-                    "line_item_count": 1, "discrepancy_severity": severity,
-                    "affected_field_count": 1 if category in {"material_discrepancy", "exception"} else 0,
-                    "exception_complexity": "low" if category == "exception" else "none",
-                    "financial_exposure": Decimal("15.00") if category == "material_discrepancy" else (None if category == "exception" else Decimal("0.00")),
-                }
-                recipes.append(EvaluationRecipe(pair_key, category, category, source, reference, attrs))
-    return tuple(recipes)
-
+    from synthetic_work_economics.experiments.invoice_processing.development_rehearsal import development_fixture_recipes
+    return development_fixture_recipes()
 
 def test_development_population_is_seed_reproducible_balanced_and_blinded():
     recipes = _development_recipes()
@@ -110,6 +54,70 @@ def test_development_population_is_seed_reproducible_balanced_and_blinded():
         outcomes = [first.references[case_id].expected_disposition.value for case_id in cases]
         assert outcomes.count("Accept") == outcomes.count("Escalate") == 3
 
+
+def test_development_sources_are_category_neutral_and_benign_variation_is_substantive():
+    recipes = _development_recipes()
+    source_text = json.dumps([recipe.source_invoice for recipe in recipes]).lower()
+    for cue in ("routine", "benign_discrepancy", "material_discrepancy", "exception", "accept", "escalate"):
+        assert cue not in source_text
+    benign = next(recipe for recipe in recipes if recipe.category == "benign_discrepancy")
+    line = benign.source_invoice["line_items"][0]
+    assert line["ordered_quantity"] == "8"
+    assert line["shipment_quantity"] == "5"
+    assert benign.source_invoice["supporting_documents"][0]["line_items"][0]["shipment_quantity"] == "5"
+    assert benign.reference_answer["expected_disposition"] == "Accept"
+
+
+def test_recipe_rejects_category_or_answer_cues_in_reviewer_visible_source():
+    recipes = list(_development_recipes())
+    source = dict(recipes[0].source_invoice)
+    source["supplier"] = {"name": "Routine Office Supplier"}
+    recipes[0] = replace(recipes[0], source_invoice=source)
+    with pytest.raises(ValueError, match="category or answer cues"):
+        generate_development_fixture_population(recipes, development_seed=b"development-seed-0001")
+    recipes = list(_development_recipes())
+    recipes[0] = replace(recipes[0], reviewer_facing_metadata={"case_label": "Escalate this invoice"})
+    with pytest.raises(ValueError, match="category or answer cues"):
+        generate_development_fixture_population(recipes, development_seed=b"development-seed-0001")
+    recipes = list(_development_recipes())
+    recipes[0] = replace(recipes[0], model_request_content="This is a material discrepancy.")
+    with pytest.raises(ValueError, match="category or answer cues"):
+        generate_development_fixture_population(recipes, development_seed=b"development-seed-0001")
+
+
+def test_material_recipe_requires_authored_discrepancy_exposure():
+    recipes = list(_development_recipes())
+    index = next(i for i, recipe in enumerate(recipes) if recipe.category == "material_discrepancy")
+    incomplete_reference = dict(recipes[index].reference_answer)
+    incomplete_reference["financial_attributes"] = dict(incomplete_reference["financial_attributes"])
+    incomplete_reference["financial_attributes"].pop("identified_discrepancy_amount", None)
+    recipes[index] = replace(recipes[index], reference_answer=incomplete_reference)
+    with pytest.raises(ValueError, match="authored identified discrepancy amount"):
+        generate_development_fixture_population(recipes, development_seed=b"development-seed-0001")
+
+
+def test_recipe_file_loader_only_parses_authored_material_without_generation(tmp_path):
+    recipes = _development_recipes()
+    path = tmp_path / "researcher-authored-development-recipes.json"
+    path.write_text(json.dumps({"schema_version": "1.0", "recipes": [recipe.__dict__ for recipe in recipes]}, default=str), encoding="utf-8")
+    loaded = load_authored_recipe_file(path)
+    assert len(loaded) == 24
+    assert loaded[0].source_invoice == recipes[0].source_invoice
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text('{"schema_version":"1.0","recipes":[{"category":"routine"}]}', encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or unknown keys"):
+        load_authored_recipe_file(malformed)
+
+
+def test_matching_requires_exact_severity_complexity_and_distinguishes_unknown_from_zero():
+    base = {"category": "routine", "discrepancy_severity": "none", "exception_complexity": "none", "invoice_total": Decimal("0"), "line_item_count": 1, "affected_field_count": 0, "financial_exposure": Decimal("0")}
+    assert matching_attributes_match(base, dict(base))
+    assert not matching_attributes_match(base, {**base, "discrepancy_severity": "low"})
+    assert not matching_attributes_match(base, {**base, "exception_complexity": "low"})
+    assert not matching_attributes_match(base, {**base, "invoice_total": None})
+    assert not matching_attributes_match(base, {**base, "financial_exposure": None})
+    unknown = {**base, "invoice_total": None, "financial_exposure": None}
+    assert matching_attributes_match(unknown, dict(unknown))
 
 def test_reference_completeness_checks_authored_values_independently():
     recipe = _development_recipes()[0]
@@ -155,7 +163,7 @@ def test_practice_overlap_impossible_pair_and_invalid_reference_are_rejected():
     impossible_attrs = dict(recipes[1].matching_attributes)
     impossible_attrs["exception_complexity"] = "high"
     recipes[1] = replace(recipes[1], matching_attributes=impossible_attrs)
-    with pytest.raises(ValueError, match="fails the configured matching criteria"):
+    with pytest.raises(ValueError, match="deterministic tier|fails the configured matching criteria"):
         generate_development_fixture_population(recipes, development_seed=b"development-seed-0001")
 
     recipes = list(_development_recipes())

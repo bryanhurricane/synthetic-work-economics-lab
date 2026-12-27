@@ -11,11 +11,14 @@ from __future__ import annotations
 import copy
 import hashlib
 import hmac
+import json
 import secrets
 import random
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
+from pathlib import Path
 
 from .contracts import (
     DatasetManifest,
@@ -25,7 +28,7 @@ from .contracts import (
     validate_evaluation_manifest,
 )
 from .integrity import canonical_json_bytes, sha256_commitment
-from .matching import deterministic_match, matching_attributes_match
+from .matching import deterministic_match, exception_complexity, matching_attributes_match
 from .practice import load_practice_invoices
 from .grounding import documents_match
 
@@ -65,6 +68,8 @@ class EvaluationRecipe:
     source_invoice: Mapping[str, Any]
     reference_answer: Mapping[str, Any]
     matching_attributes: Mapping[str, Any]
+    reviewer_facing_metadata: Mapping[str, Any] = field(default_factory=dict)
+    model_request_content: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +138,30 @@ class GeneratedPopulation:
         }
 
 
+def load_authored_recipe_file(path: str | Path) -> tuple[EvaluationRecipe, ...]:
+    """Load an explicitly researcher-supplied recipe file for validation.
+
+    This function only parses and validates structure. It does not generate a
+    seed, materialize cases, or persist a population.
+    """
+    recipe_path = Path(path).expanduser()
+    if recipe_path.is_symlink() or not recipe_path.is_file():
+        raise ValueError("recipe path must be an existing regular file, not a symbolic link")
+    try:
+        payload = json.loads(recipe_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"recipe file could not be read as UTF-8 JSON: {exc}") from exc
+    if not isinstance(payload, Mapping) or payload.get("schema_version") != "1.0" or not isinstance(payload.get("recipes"), list):
+        raise ValueError("recipe file must contain schema_version '1.0' and a recipes array")
+    allowed = {"pair_key", "category", "discrepancy_subtype", "source_invoice", "reference_answer", "matching_attributes", "reviewer_facing_metadata", "model_request_content"}
+    recipes: list[EvaluationRecipe] = []
+    for index, row in enumerate(payload["recipes"]):
+        if not isinstance(row, Mapping) or set(row) - allowed or not {"pair_key", "category", "discrepancy_subtype", "source_invoice", "reference_answer", "matching_attributes"}.issubset(row):
+            raise ValueError(f"recipe row {index + 1} has missing or unknown keys")
+        recipes.append(EvaluationRecipe(**dict(row)))
+    return tuple(recipes)
+
+
 def _content_fingerprint(invoice: InvoiceInput) -> str:
     value = contract_to_dict(invoice)
     value.pop("case_id", None)
@@ -173,6 +202,10 @@ def _validate_recipes(recipes: Sequence[EvaluationRecipe], practice_fingerprints
     fingerprints: set[str] = set()
     invoice_ids: set[str] = set()
     for recipe in recipes:
+        _validate_reviewer_material_blinding(recipe.source_invoice)
+        _validate_reviewer_material_blinding(recipe.reviewer_facing_metadata)
+        if recipe.model_request_content is not None:
+            _validate_reviewer_material_blinding({"model_request_content": recipe.model_request_content})
         fingerprint = _recipe_fingerprint(recipe.source_invoice)
         if fingerprint in fingerprints:
             raise ValueError("duplicate normalized invoice content is not permitted")
@@ -190,6 +223,7 @@ def _validate_recipes(recipes: Sequence[EvaluationRecipe], practice_fingerprints
         invoice = InvoiceInput.from_dict(recipe.source_invoice)
         reference = ReferenceAnswer.from_dict({**dict(recipe.reference_answer), "case_id": "reference-completeness-check"})
         validate_reference_completeness(invoice, reference)
+        _validate_recipe_tiers(recipe, invoice, reference)
     for pair_key, pair in pair_groups.items():
         left, right = pair
         if left.category != right.category or left.discrepancy_subtype != right.discrepancy_subtype:
@@ -208,6 +242,122 @@ def _validate_recipes(recipes: Sequence[EvaluationRecipe], practice_fingerprints
                     attrs[key] = Decimal(str(attrs[key]))
         if not matching_attributes_match(left_attrs, right_attrs):
             raise ValueError(f"matched recipe {pair_key!r} fails the configured matching criteria")
+
+
+_REVIEWER_CUE_TOKENS = frozenset({
+    "routine", "benign", "material", "discrepancy", "exception",
+    "discrepancy_signals", "benign_discrepancy", "material_discrepancy",
+    "accept", "accepted", "escalate", "escalated", "reject", "rejected",
+    "missing_required_field", "missing_documentation", "ambiguous_line_item",
+    "arithmetic_discrepancy", "field_mismatch", "business_rule_conflict",
+})
+
+
+def _validate_reviewer_material_blinding(source_invoice: Mapping[str, Any]) -> None:
+    """Reject obvious category, disposition, and reason cues in visible source.
+
+    The check is intentionally conservative and is not a substitute for human
+    review of authored recipe wording. It applies to every string that can be
+    rendered from the source invoice and therefore also to the model's invoice
+    request content.
+    """
+    tokens: list[str] = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, Mapping):
+            for key, child in value.items():
+                if isinstance(key, str):
+                    tokens.extend(re.findall(r"[a-z0-9]+(?:_[a-z0-9]+)*", key.lower()))
+                collect(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                collect(child)
+        elif isinstance(value, str):
+            tokens.extend(re.findall(r"[a-z0-9]+(?:_[a-z0-9]+)*", value.lower()))
+
+    collect(source_invoice)
+    prohibited = sorted(_REVIEWER_CUE_TOKENS.intersection(tokens))
+    if prohibited:
+        raise ValueError("reviewer-facing source contains category or answer cues: " + ", ".join(prohibited))
+
+
+def _validate_recipe_tiers(recipe: EvaluationRecipe, invoice: InvoiceInput, reference: ReferenceAnswer) -> None:
+    """Derive matching tiers from authored source and reference facts."""
+    if recipe.discrepancy_subtype != recipe.category:
+        raise ValueError("operational case type must agree with its protocol category")
+    triggers = set(reference.expected_business_rule_triggers)
+    disposition = reference.expected_disposition.value
+    if recipe.category == "routine":
+        if disposition != "Accept" or triggers:
+            raise ValueError("routine recipes must be source-complete Accept cases without triggered exceptions")
+        severity, affected, exposure = "none", 0, Decimal("0")
+    elif recipe.category == "benign_discrepancy":
+        if disposition != "Accept" or triggers or not _has_reconciled_partial_shipment(invoice):
+            raise ValueError("benign-variation recipes require a documented, reconciled partial shipment and an Accept reference")
+        severity, affected, exposure = "low", 0, Decimal("0")
+    elif recipe.category == "material_discrepancy":
+        if disposition != "Escalate" or not triggers.intersection({"ARITHMETIC_DISCREPANCY", "FIELD_MISMATCH"}):
+            raise ValueError("material-discrepancy recipes require a material reconciliation trigger and Escalate reference")
+        severity, affected = "high", 1
+        raw_exposure = reference.financial_attributes.get("identified_discrepancy_amount")
+        if raw_exposure is None:
+            raise ValueError("material-discrepancy recipes require an authored identified discrepancy amount")
+        exposure = Decimal(str(raw_exposure))
+        if exposure <= 0:
+            raise ValueError("material-discrepancy recipes require a positive identified discrepancy amount")
+    else:
+        if disposition != "Escalate" or not triggers:
+            raise ValueError("exception recipes require at least one authored escalation trigger and Escalate reference")
+        severity, affected = "high", max(1, len(triggers))
+        exposure = None if reference.financial_attributes.get("identified_discrepancy_amount") is None else Decimal(str(reference.financial_attributes["identified_discrepancy_amount"]))
+
+    complexity = "none"
+    if recipe.category == "exception":
+        complexity = exception_complexity(
+            missing_required_fields=int("MISSING_REQUIRED_FIELD" in triggers),
+            missing_documentation=int("MISSING_DOCUMENTATION" in triggers),
+            ambiguous_lines=int("AMBIGUOUS_LINE_ITEM" in triggers),
+            business_conflicts=int(bool(triggers.intersection({"BUSINESS_RULE_CONFLICT", "ARITHMETIC_DISCREPANCY", "FIELD_MISMATCH"}))),
+        )
+    attributes = recipe.matching_attributes
+    expected = {
+        "discrepancy_severity": severity,
+        "exception_complexity": complexity,
+        "affected_field_count": affected,
+        "expected_disposition": disposition,
+    }
+    for name, value in expected.items():
+        if attributes.get(name) != value:
+            raise ValueError(f"matching attribute {name!r} does not match its deterministic tier")
+    supplied_exposure = attributes.get("financial_exposure")
+    if (supplied_exposure is None) != (exposure is None) or (exposure is not None and Decimal(str(supplied_exposure)) != exposure):
+        raise ValueError("matching financial exposure does not match the independently authored reference")
+    if attributes.get("line_item_count") != len(invoice.line_items):
+        raise ValueError("matching line-item count does not match the source invoice")
+    if attributes.get("invoice_total") is None and invoice.total is not None:
+        raise ValueError("matching invoice total cannot be omitted when the source total is known")
+    if attributes.get("invoice_total") is not None and (invoice.total is None or Decimal(str(attributes["invoice_total"])) != invoice.total):
+        raise ValueError("matching invoice total does not match the source invoice")
+
+
+def _has_reconciled_partial_shipment(invoice: InvoiceInput) -> bool:
+    if not invoice.supporting_documents:
+        return False
+    for line in invoice.line_items:
+        if line.quantity is None or line.unit_price is None or line.amount is None or line.shipment_quantity is None or line.ordered_quantity is None:
+            continue
+        try:
+            if line.quantity != line.shipment_quantity or line.shipment_quantity >= line.ordered_quantity:
+                continue
+            if line.quantity * line.unit_price != line.amount:
+                continue
+            for document in invoice.supporting_documents:
+                rows = document.get("line_items", ()) if isinstance(document, Mapping) else ()
+                if any(isinstance(row, Mapping) and row.get("item_id") == line.item_id and Decimal(str(row.get("shipment_quantity"))) == line.shipment_quantity for row in rows):
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def validate_reference_completeness(invoice: InvoiceInput, reference: ReferenceAnswer) -> None:

@@ -127,7 +127,7 @@ class ControlledWorkflowRunner:
     def submit_manual(
         self, run_id: str, output: WorkflowOutput, *, actor: str,
         current_configuration_sha256: str, active_human_effort_ms: Decimal,
-        review_elapsed_ms: Decimal | None,
+        review_elapsed_ms: Decimal | None, active_effort_completeness: str = "complete",
     ) -> WorkflowRun:
         view = self.begin_or_resume(run_id, actor=actor, current_configuration_sha256=current_configuration_sha256)
         if view.workflow_id != "manual":
@@ -145,6 +145,7 @@ class ControlledWorkflowRunner:
         self._terminalize(
             run_id, view, run, actor=actor, current_configuration_sha256=current_configuration_sha256,
             human_effort_ms=active_human_effort_ms, elapsed_ms=review_elapsed_ms,
+            active_effort_completeness=active_effort_completeness,
             validation=validation, grounding=grounding, evaluation=evaluation,
         )
         return run
@@ -233,7 +234,7 @@ class ControlledWorkflowRunner:
     def submit_agent_review(
         self, run_id: str, reviewed_output: WorkflowOutput, *, actor: str,
         current_configuration_sha256: str, active_human_effort_ms: Decimal,
-        review_elapsed_ms: Decimal | None,
+        review_elapsed_ms: Decimal | None, active_effort_completeness: str = "complete",
     ) -> WorkflowRun:
         view = self.assigned_case(run_id)
         if view.workflow_id != "agent-assisted" or view.provisional_output is None:
@@ -258,13 +259,14 @@ class ControlledWorkflowRunner:
         self._terminalize(
             run_id, view, reviewed, actor=actor, current_configuration_sha256=current_configuration_sha256,
             human_effort_ms=active_human_effort_ms, elapsed_ms=review_elapsed_ms,
+            active_effort_completeness=active_effort_completeness,
             validation=validation, grounding=grounding, evaluation=evaluation,
             initial_validation=candidate.get("initial_validation"),
             initial_grounding=candidate.get("initial_grounding"),
         )
         return reviewed
 
-    def close_technical_failure(self, run_id: str, *, actor: str, current_configuration_sha256: str, active_human_effort_ms: Decimal, elapsed_ms: Decimal | None, reason: str) -> None:
+    def close_technical_failure(self, run_id: str, *, actor: str, current_configuration_sha256: str, active_human_effort_ms: Decimal, elapsed_ms: Decimal | None, reason: str, active_effort_completeness: str = "complete") -> None:
         view = self.assigned_case(run_id)
         record = self.coordinator.store.load(run_id)
         if view.workflow_id != "agent-assisted" or not record.active_case.get("execution_attempts"):
@@ -279,7 +281,7 @@ class ControlledWorkflowRunner:
             )
         evidence = {
             "terminal_failure_reason": reason,
-            "review_interval": self._review_interval(view.case_id, active_human_effort_ms, elapsed_ms),
+            "review_interval": self._review_interval(view.case_id, active_human_effort_ms, elapsed_ms, active_effort_completeness),
         }
         self.coordinator.transition(
             run_id, "record_terminal_case", case_id=view.case_id, workflow_id=view.workflow_id,
@@ -290,6 +292,7 @@ class ControlledWorkflowRunner:
     def _terminalize(
         self, run_id: str, view: ControlledCaseView, run: WorkflowRun, *, actor: str,
         current_configuration_sha256: str, human_effort_ms: Decimal, elapsed_ms: Decimal | None,
+        active_effort_completeness: str = "complete",
         validation: Any, grounding: Any, evaluation: Any, initial_validation: Any = None,
         initial_grounding: Any = None,
     ) -> None:
@@ -319,7 +322,7 @@ class ControlledWorkflowRunner:
             "financial_exposure": contract_to_dict(calculate_financial_exposure(
                 view.invoice, evaluation, unsafe_approval=run.output.decision == Decision.ACCEPT and validation.deterministic_unsafe_to_accept,
             )) if evaluation is not None else None,
-            "review_interval": self._review_interval(view.case_id, human_effort_ms, elapsed_ms),
+            "review_interval": self._review_interval(view.case_id, human_effort_ms, elapsed_ms, active_effort_completeness),
         }
         self.coordinator.transition(
             run_id, "record_terminal_case", case_id=view.case_id, workflow_id=view.workflow_id,
@@ -328,15 +331,17 @@ class ControlledWorkflowRunner:
         )
 
     @staticmethod
-    def _review_interval(case_id: str, active_ms: Decimal, elapsed_ms: Decimal | None) -> dict[str, Any]:
+    def _review_interval(case_id: str, active_ms: Decimal, elapsed_ms: Decimal | None, effort_completeness: str = "complete") -> dict[str, Any]:
         if active_ms < 0 or (elapsed_ms is not None and elapsed_ms < 0):
             raise LifecycleError("review measurements cannot be negative")
+        if effort_completeness not in {"complete", "partial", "unavailable"}:
+            raise LifecycleError("active-effort completeness must be complete, partial, or unavailable")
         return {
             "interval_id": "evaluation-review-" + case_id,
             "case_id": case_id,
             "active_duration_ms": str(active_ms),
             "elapsed_duration_ms": str(elapsed_ms) if elapsed_ms is not None else None,
-            "effort_completeness": "complete",
+            "effort_completeness": effort_completeness,
             "elapsed_completeness": "complete" if elapsed_ms is not None else "unavailable",
         }
 

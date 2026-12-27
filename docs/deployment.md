@@ -30,6 +30,8 @@ Ollama is optional for Overview, Calculator, Demonstration, and Manual Practice.
 
 Install Ollama using its [official download page](https://ollama.com/download) and official platform instructions. Model Manager can read installed inventory and presents explicit model-operation controls. The app does not install or remove a model without user action. No model installation is part of this repository's setup procedure.
 
+Practice settings can request a context window and integer seed. An unset field remains `null`; seed `0` is sent as an explicit configured value. The execution evidence records these as requested options, while effective runtime values remain unavailable unless Ollama confirms them. A seed is configuration metadata, not a guarantee of equal output across models, runtime versions, or hardware.
+
 ## Container operation
 
 The Dockerfile runs Streamlit as a non-root user and places session data in `/data/workbench`. Build and run examples are in the root README. The default image base is `python:3.12-slim`.
@@ -38,6 +40,8 @@ The Dockerfile is included but no Docker engine was available for this extractio
 
 ## Public and evaluation boundaries
 
-The local Evaluation workspace records researcher decisions and lifecycle readiness. It does not expose formal freeze, formal generation, or formal execution in this implementation handoff. A clearly labeled software-only fixture lifecycle can be enabled for local acceptance rehearsal with `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` and mocked model review with `SWE_EVALUATION_MOCK_PROVIDER=1`. Do not use those settings for research.
+The local Evaluation workspace exposes preparation, decision recording, candidate review, freeze, generation, sealing, commitment registration, controlled execution, reference release, verification, scoring, and export. The lifecycle coordinator validates every transition and the UI requires explicit researcher actions. A clearly labeled software-only fixture lifecycle can be enabled for local acceptance rehearsal with `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` and mocked model review with `SWE_EVALUATION_MOCK_PROVIDER=1`. That path cannot be promoted to formal research. No formal transition is authorized merely because its control is present.
 
 Public and demonstration deployments return before evaluation storage is opened. A clean install starts with empty local session storage and does not import any researcher's historical records. A dependency lock match establishes exact installed package versions for the lock's resolved environment; it does not establish identical wheels or behavior across operating systems.
+
+The local-only live-provider development rehearsal is separately enabled with `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` and `SWE_ENABLE_DEVELOPMENT_LIVE_PROVIDER=1`. It requires a loopback Ollama endpoint and exact installed model digests; it never downloads a model. Its generated records are labeled `development_fixture` and cannot be promoted to formal evaluation. Keep both flags unset outside local researcher-led software validation.

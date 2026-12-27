@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -30,6 +31,7 @@ from synthetic_work_economics.models import ModelIdentity
 from synthetic_work_economics.experiments.invoice_processing.workflows import field_states_from_invoice
 from synthetic_work_economics.experiments.invoice_processing.evaluation_configuration import collect_frozen_configuration
 from synthetic_work_economics.experiments.invoice_processing.dependency_lock import verify_dependency_lock
+from synthetic_work_economics.experiments.invoice_processing.development_rehearsal import start_development_rehearsal
 
 
 def _fixture_output(invoice, reference, workflow_id: str) -> WorkflowOutput:
@@ -140,6 +142,7 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
     )
     references = population.references
     invoices = population.invoices
+    partial_effort_case = next(item["case_id"] for item in record.assignments if item["workflow_id"] == "manual")
 
     for assignment in sorted(record.assignments, key=lambda item: (item["block_id"], item["presentation_position"])):
         view = runner.assigned_case(record.run_id)
@@ -153,6 +156,7 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
                 record.run_id, expected, actor="synthetic manual reviewer",
                 current_configuration_sha256=config_hash, active_human_effort_ms=Decimal("1000"),
                 review_elapsed_ms=Decimal("1800"),
+                active_effort_completeness="partial" if view.case_id == partial_effort_case else "complete",
             )
             continue
 
@@ -177,6 +181,7 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
                 record.run_id, actor="synthetic reviewer", current_configuration_sha256=config_hash,
                 active_human_effort_ms=Decimal("400"), elapsed_ms=Decimal("600"),
                 reason="Mock attempts exhausted in development rehearsal.",
+                active_effort_completeness="partial",
             )
             continue
         else:
@@ -230,8 +235,17 @@ def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(t
     assert economics["agent-assisted"]["case_count"] == 12
     assert economics["agent-assisted"]["attempt_count"] == 14
     assert economics["agent-assisted"]["technical_failure_count"] == 1
-    assert economics["manual"]["total_workflow_cost"] is not None
-    assert economics["agent-assisted"]["total_workflow_cost"] is not None
+    assert economics["manual"]["total_workflow_cost"] is None
+    assert Decimal(economics["manual"]["known_cost_subtotal"]) > 0
+    assert economics["manual"]["cost_complete"] is False
+    assert economics["agent-assisted"]["total_workflow_cost"] is None
+    assert Decimal(economics["agent-assisted"]["known_cost_subtotal"]) > 0
+    assert economics["agent-assisted"]["cost_complete"] is False
+    partial_record = record.terminal_cases[partial_effort_case]
+    assert partial_record["evidence"]["review_interval"]["effort_completeness"] == "partial"
+    measures = export["economic_reconstruction"]["derived_case_measurements"]["manual"]
+    measured_case = measures[partial_effort_case] if isinstance(measures, dict) else next(item for item in measures if item["case_id"] == partial_effort_case)
+    assert measured_case["measurement"]["active_effort_completeness"] == "partial"
     reproducibility = store.reproducibility_export(record.run_id)
     assert reproducibility["run_kind"] == "development_fixture"
     assert "reference_answers" in str(reproducibility["protected_artifacts"])
@@ -255,6 +269,127 @@ def test_public_coordinator_rejects_all_persistent_evaluation_operations(tmp_pat
     coordinator = EvaluationCoordinator(EvaluationStore(tmp_path / "protected"), public_mode=True)
     with pytest.raises(LifecycleError, match="public demonstration"):
         coordinator.create_preparation("test-protocol")
+
+
+def test_app_test_production_route_runs_timeout_recovery_and_final_disposition(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("SWE_EVALUATION_DIR", str(tmp_path / "route-store"))
+    monkeypatch.setenv("SWE_EVALUATION_MOCK_PROVIDER", "1")
+    monkeypatch.delenv("SWE_PUBLIC_MODE", raising=False)
+    monkeypatch.delenv("SWE_DEMONSTRATION_ONLY", raising=False)
+    store = EvaluationStore(tmp_path / "route-store")
+    coordinator = EvaluationCoordinator(store)
+    record = start_development_rehearsal(coordinator, protocol_version="app-route-fixture-only", actor="fixture automation")
+    population = generate_development_fixture_population(
+        _development_recipes(), development_seed=b"SWE-H3A-R2-development-only-seed-0001",
+        frozen_configuration_sha256=record.frozen_configuration_sha256,
+    )
+    runner = ControlledWorkflowRunner(coordinator)
+    for assignment in sorted((item for item in record.assignments if item["block_id"] == "block-1"), key=lambda item: item["presentation_position"]):
+        view = runner.assigned_case(record.run_id)
+        output = _fixture_output(view.invoice, population.references[view.case_id], "manual")
+        runner.submit_manual(record.run_id, output, actor="fixture reviewer", current_configuration_sha256=record.frozen_configuration_sha256, active_human_effort_ms=Decimal("1"), review_elapsed_ms=Decimal("1"))
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    rendered = AppTest.from_file(str(app_path), default_timeout=30).run()
+    rendered.radio(key="workspace-mode").set_value("Evaluation (locked)").run()
+    case_id = store.load(record.run_id)._next_assignment()["case_id"]
+    actor_key = f"evaluation-reviewer-{record.run_id}"
+    begin_case_key = f"evaluation-begin-case-{record.run_id}-{case_id}"
+    rendered.text_input(key=actor_key).set_value("AppTest reviewer").run()
+    rendered.button(key=begin_case_key).click().run()
+    assert not list(rendered.exception)
+
+    model_key = f"evaluation-mock-model-{record.run_id}-{case_id}"
+    run_key = f"evaluation-run-agent-{record.run_id}-{case_id}"
+    primary = store.load(record.run_id).frozen_configuration["model"]
+    primary_label = f"{primary['identifier']} · {primary['digest']}"
+    rendered.text_input(key=actor_key).set_value("").run()
+    rendered.selectbox(key=model_key).set_value(primary_label).run()
+    assert not list(rendered.exception)
+    assert rendered.button(key=run_key).disabled is True
+    rendered.text_input(key=actor_key).set_value("AppTest reviewer").run()
+    assert rendered.button(key=run_key).disabled is False
+    rendered.checkbox(key=f"evaluation-mock-timeout-{record.run_id}-{case_id}").check().run()
+    rendered.button(key=run_key).click().run()
+    assert not list(rendered.exception)
+    current = store.load(record.run_id)
+    assert current.active_case.get("execution_attempts"), (current.active_case, [item.value for item in rendered.error], [item.value for item in rendered.info])
+    assert current.active_case["execution_attempts"][0]["status"] == "timeout", current.active_case["execution_attempts"][0].get("failure_reason")
+    rendered.button(key=f"evaluation-resume-case-{record.run_id}-{case_id}").click().run()
+    assert not list(rendered.exception)
+    rendered.button(key=f"controlled-review-timer:{record.run_id}:{case_id}-begin").click().run()
+
+    reason_key = f"evaluation-recovery-reason-{record.run_id}-{case_id}"
+    replacement = primary["approved_replacements"][0]
+    replacement_label = f"{replacement['identifier']} · {replacement['digest']}"
+    rendered.selectbox(key=model_key).set_value(replacement_label).run()
+    rendered.selectbox(key=reason_key).set_value("Choose a recovery reason").run()
+    assert rendered.button(key=run_key).disabled is True
+    rendered.selectbox(key=reason_key).set_value("timeout").run()
+    assert rendered.button(key=run_key).disabled is False
+    rendered.button(key=run_key).click().run()
+    assert not list(rendered.exception)
+    assert len(store.load(record.run_id).active_case["execution_attempts"]) == 2
+
+    case = ControlledWorkflowRunner(coordinator).assigned_case(record.run_id)
+    assert case.provisional_output is not None
+    prefix = f"evaluation-{record.run_id}-{case_id}-agent-review"
+    rendered.button(key=f"controlled-review-timer:{record.run_id}:{case_id}-resume").click().run()
+    rendered.button(key=f"{prefix}-preview").click().run()
+    decision = case.provisional_output.decision.value
+    rendered.radio(key=f"{prefix}-disposition").set_value(decision).run()
+    if decision == Decision.ESCALATE.value:
+        rendered.selectbox(key=f"{prefix}-reason").set_value(case.provisional_output.primary_escalation_reason.value).run()
+    rendered.button(key=f"{prefix}-submit").click().run()
+    assert not list(rendered.exception)
+    assert case_id in store.load(record.run_id).terminal_cases
+
+    # A second production-route case exercises explicit technical-failure closure.
+    next_case_id = store.load(record.run_id)._next_assignment()["case_id"]
+    rendered.button(key=f"evaluation-begin-case-{record.run_id}-{next_case_id}").click().run()
+    next_model_key = f"evaluation-mock-model-{record.run_id}-{next_case_id}"
+    next_run_key = f"evaluation-run-agent-{record.run_id}-{next_case_id}"
+    rendered.selectbox(key=next_model_key).set_value(primary_label).run()
+    rendered.checkbox(key=f"evaluation-mock-timeout-{record.run_id}-{next_case_id}").check().run()
+    rendered.button(key=next_run_key).click().run()
+    assert not list(rendered.exception)
+    rendered.button(key=f"evaluation-resume-case-{record.run_id}-{next_case_id}").click().run()
+    timer_begin_key = f"controlled-review-timer:{record.run_id}:{next_case_id}-begin"
+    rendered.button(key=timer_begin_key).click().run()
+    reason_text_key = f"evaluation-tech-reason-{record.run_id}-{next_case_id}"
+    rendered.text_input(key=reason_text_key).set_value("Provider timeout; recovery not required in this development route check.").run()
+    closure_key = f"evaluation-close-tech-{record.run_id}-{next_case_id}"
+    rendered.button(key=closure_key).click().run()
+    assert not list(rendered.exception)
+    assert store.load(record.run_id).terminal_cases[next_case_id]["terminal_status"] == "technical_failure"
+
+
+def test_live_development_executor_binds_exact_model_and_optional_zero_seed(tmp_path):
+    from synthetic_work_economics.ollama import OllamaClient, OllamaProvider
+    from synthetic_work_economics.experiments.invoice_processing import OllamaAgentExecutor
+
+    primary = ModelIdentity("ollama", "local-model:latest", digest="sha256:primary", parameter_size="4B", quantization="Q4_K_M")
+    replacement = ModelIdentity("ollama", "local-replacement:latest", digest="sha256:replacement", parameter_size="8B", quantization="Q4_K_M")
+    store = EvaluationStore(tmp_path / "live-config")
+    coordinator = EvaluationCoordinator(store)
+    record = start_development_rehearsal(
+        coordinator, protocol_version="development-only-live-config", actor="fixture automation",
+        model_identity=primary, replacement_identities=(replacement,),
+        requested_settings={"temperature": 0, "num_predict": 1600, "timeout_seconds": 180, "context_window": 4096, "seed": 0},
+    )
+    configuration = record.frozen_configuration
+    assert configuration["model"]["identifier"] == primary.model_name
+    assert configuration["model"]["digest"] == primary.digest
+    assert configuration["model"]["approved_replacements"] == [{"identifier": replacement.model_name, "digest": replacement.digest}]
+    assert configuration["requested_inference_settings"]["seed"] == 0
+    assert configuration["runtime_confirmed_settings"]["status"] == "unavailable"
+    executor = OllamaAgentExecutor(
+        OllamaProvider(OllamaClient(transport=lambda *_: (503, "unavailable"))), primary.model_name,
+        model_identity=primary, timeout_seconds=180, context_window=4096, seed=0,
+    )
+    ControlledWorkflowRunner._assert_executor_matches_frozen(record, executor)
 
 
 def test_configuration_collector_records_unknown_runtime_and_observed_dirty_tree(monkeypatch):

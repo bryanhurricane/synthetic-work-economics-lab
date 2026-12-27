@@ -7,11 +7,14 @@ formal lifecycle run.
 
 from __future__ import annotations
 
+import hashlib
 from decimal import Decimal
 from typing import Any
 
 from .evaluation_generation import EvaluationRecipe, generate_development_fixture_population
 from .evaluation_lifecycle import EvaluationCoordinator, EvaluationLifecycle, RESEARCH_DECISIONS, LifecycleError, LifecycleStage
+from .ollama_workflow import SYSTEM_PROMPT
+from synthetic_work_economics.models import ModelIdentity
 
 
 def development_fixture_recipes() -> tuple[EvaluationRecipe, ...]:
@@ -20,36 +23,43 @@ def development_fixture_recipes() -> tuple[EvaluationRecipe, ...]:
     for category, pair_count in category_pairs:
         for pair_index in range(pair_count):
             for side in ("a", "b"):
-                invoice_id = f"DEV-{category[:3].upper()}-{pair_index:02d}-{side}"
+                invoice_id = f"INV-{len(recipes) // 2 + 1:02d}{'A' if side == 'a' else 'B'}-2026"
                 if category == "exception":
-                    total, amount, price, decision, reason = "1200.00", "1200.00", "1200.00", "Escalate", "BUSINESS_RULE_CONFLICT"
+                    total, amount, price, quantity, decision, reason = "1200.00", "1200.00", "1200.00", "1", "Escalate", "BUSINESS_RULE_CONFLICT"
                 elif category == "material_discrepancy":
-                    total, amount, price, decision, reason = "115.00", "115.00", "100.00", "Escalate", "ARITHMETIC_DISCREPANCY"
+                    total, amount, price, quantity, decision, reason = "115.00", "115.00", "100.00", "1", "Escalate", "ARITHMETIC_DISCREPANCY"
+                elif category == "benign_discrepancy":
+                    total, amount, price, quantity, decision, reason = "120.00", "120.00", "24.00", "5", "Accept", None
                 else:
-                    total, amount, price, decision, reason = "100.00", "100.00", "100.00", "Accept", None
+                    total, amount, price, quantity, decision, reason = "100.00", "100.00", "100.00", "1", "Accept", None
+                item_id = f"item-{len(recipes) // 2 + 1:02d}"
+                documents = ([{"type": "partial_shipment", "line_items": [{"item_id": item_id, "shipment_quantity": "5"}]}]
+                             if category == "benign_discrepancy" else [])
+                ordered_quantity = "8" if category == "benign_discrepancy" else None
+                shipment_quantity = "5" if category == "benign_discrepancy" else None
                 source = {
                     "schema_version": "1.0", "case_id": "development-placeholder",
-                    "supplier": {"name": f"Development Supplier {category} {pair_index} {side}"},
-                    "invoice_id": invoice_id, "invoice_date": "2026-12-01", "due_date": None,
-                    "line_items": [{"item_id": f"dev-{pair_index}-{side}", "description": "Synthetic fixture component", "quantity": "1", "unit_price": price, "amount": amount, "ordered_quantity": None, "shipment_quantity": None, "ambiguous": False}],
+                    "supplier": {"name": f"Northwind Office Supply {len(recipes) // 2 + 1:02d}"},
+                    "invoice_id": invoice_id, "invoice_date": "2026-12-01" if side == "a" else "2026-12-02", "due_date": None,
+                    "line_items": [{"item_id": item_id, "description": "Office supply component", "quantity": quantity, "unit_price": price, "amount": amount, "ordered_quantity": ordered_quantity, "shipment_quantity": shipment_quantity, "ambiguous": False}],
                     "subtotal": total, "tax": "0.00", "total": total, "currency": "USD", "purchase_order_id": None,
-                    "supporting_documents": [],
+                    "supporting_documents": documents,
                 }
                 applicable = category == "exception"
                 values = {
                     "supplier.name": source["supplier"]["name"], "invoice_id": invoice_id,
                     "invoice_date": source["invoice_date"], "due_date": None, "line_items": 1,
-                    "line_items[0].description": "Synthetic fixture component", "line_items[0].quantity": "1",
+                    "line_items[0].description": "Office supply component", "line_items[0].quantity": quantity,
                     "line_items[0].unit_price": price, "line_items[0].amount": amount,
-                    "line_items[0].item_id": source["line_items"][0]["item_id"],
-                    "line_items[0].ordered_quantity": None, "line_items[0].shipment_quantity": None,
+                    "line_items[0].item_id": item_id,
+                    "line_items[0].ordered_quantity": ordered_quantity, "line_items[0].shipment_quantity": shipment_quantity,
                     "line_items[0].ambiguous": False, "subtotal": total, "tax": "0.00", "total": total,
-                    "currency": "USD", "purchase_order_id": None, "supporting_documents": [],
+                    "currency": "USD", "purchase_order_id": None, "supporting_documents": documents,
                 }
                 classifications = {
                     "due_date": {"classification": "conditionally_required", "applicability": "waived", "reason": "No due date in development source."},
                     "purchase_order_id": {"classification": "conditionally_required", "applicability": "applicable" if applicable else "waived", **({} if applicable else {"reason": "Below development PO threshold."})},
-                    "supporting_documents": {"classification": "conditionally_required", "applicability": "waived", "reason": "No supporting-document rule in development fixture."},
+                    "supporting_documents": {"classification": "conditionally_required", "applicability": "applicable" if category == "benign_discrepancy" else "waived", **({} if category == "benign_discrepancy" else {"reason": "No supporting-document rule in development fixture."})},
                 }
                 reference = {
                     "schema_version": "1.0", "case_id": "development-reference-placeholder",
@@ -71,20 +81,30 @@ def development_fixture_recipes() -> tuple[EvaluationRecipe, ...]:
     return tuple(recipes)
 
 
-def _development_configuration() -> dict[str, Any]:
+def _development_configuration(
+    model_identity: ModelIdentity | None = None,
+    replacement_identities: tuple[ModelIdentity, ...] = (),
+    requested_settings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    primary = model_identity or ModelIdentity("mock", "mock-development-model", digest="mock-development-digest", parameter_size="fixture", quantization="fixture")
+    replacements = replacement_identities or (
+        (ModelIdentity("mock", "mock-development-replacement", digest="mock-development-replacement-digest", parameter_size="fixture", quantization="fixture"),)
+        if model_identity is None else ()
+    )
+    settings = requested_settings or {"temperature": 0, "num_predict": 1600, "timeout_seconds": 30, "context_window": None, "seed": None}
     return {
         "repository": {"commit": "a" * 40, "working_tree_clean": True},
         "application": {"version": "development-fixture-only"},
         "dependencies": {"lock_sha256": "b" * 64, "versions": {"purpose": "development fixture only"}},
         "workflow": {"version": "development-fixture"}, "business_rules": {"version": "development-fixture"},
         "field_registry": {"version": "development-fixture"}, "schemas": {"version": "development-fixture"},
-        "prompt": {"sha256": "c" * 64}, "scoring": {"version": "development-fixture"},
+        "prompt": {"sha256": hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()}, "scoring": {"version": "development-fixture"},
         "behavioral_materiality": {"version": "development-fixture"}, "financial_exposure": {"version": "development-fixture"},
         "matching": {"status": "researcher_approved", "version": "development-fixture-only"},
         "generation": {"version": "development-fixture"}, "allocation": {"version": "development-fixture"},
-        "model": {"identifier": "mock-development-model", "digest": "mock-development-digest", "quantization": "fixture", "parameter_size": "fixture", "provider": "mock", "approved_replacements": [{"identifier": "mock-development-replacement", "digest": "mock-development-replacement-digest"}], "approved_replacement_digests": ["mock-development-replacement-digest"]},
-        "runtime": {"name": "mock-development-provider", "version": "fixture"},
-        "requested_inference_settings": {"temperature": 0, "num_predict": 1600, "timeout_seconds": 30, "context_window": None, "seed": None},
+        "model": {"identifier": primary.model_name, "digest": primary.digest, "quantization": primary.quantization, "parameter_size": primary.parameter_size, "provider": primary.provider, "approved_replacements": [{"identifier": item.model_name, "digest": item.digest} for item in replacements], "approved_replacement_digests": [item.digest for item in replacements]},
+        "runtime": {"name": "mock-development-provider" if primary.provider == "mock" else "ollama", "version": "fixture" if primary.provider == "mock" else "observed only during execution"},
+        "requested_inference_settings": dict(settings),
         "runtime_confirmed_settings": {"status": "unavailable", "settings": None},
         "retry_policy": {"max_attempts": 2, "max_retries": 1, "recovery_reasons": ["invalid_output", "timeout"]},
         "human_effort": {"status": "development fixture; not a measurement"},
@@ -93,7 +113,12 @@ def _development_configuration() -> dict[str, Any]:
     }
 
 
-def start_development_rehearsal(coordinator: EvaluationCoordinator, *, protocol_version: str, actor: str) -> EvaluationLifecycle:
+def start_development_rehearsal(
+    coordinator: EvaluationCoordinator, *, protocol_version: str, actor: str,
+    model_identity: ModelIdentity | None = None,
+    replacement_identities: tuple[ModelIdentity, ...] = (),
+    requested_settings: dict[str, Any] | None = None,
+) -> EvaluationLifecycle:
     """Advance only an explicitly development-fixture run through start."""
     record = coordinator.create_preparation(protocol_version, development_fixture=True)
     for decision in RESEARCH_DECISIONS:
@@ -102,8 +127,11 @@ def start_development_rehearsal(coordinator: EvaluationCoordinator, *, protocol_
             approved=True, rationale="Development-only automation; this is not methodology approval.",
             evidence_locator="development-fixture rehearsal code",
         )
+    configuration = _development_configuration(model_identity, replacement_identities, requested_settings)
+    if model_identity is not None:
+        configuration["retry_policy"] = {"max_attempts": 1 + len(replacement_identities), "max_retries": len(replacement_identities), "recovery_reasons": ["invalid_output", "timeout"]}
     record, config_hash = coordinator.transition(
-        record.run_id, "freeze", configuration=_development_configuration(), actor="development fixture automation",
+        record.run_id, "freeze", configuration=configuration, actor="development fixture automation",
         explicit_confirmation=f"FREEZE {record.run_id}",
     )
     population = generate_development_fixture_population(

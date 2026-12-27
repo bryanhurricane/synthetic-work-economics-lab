@@ -253,6 +253,10 @@ class EvaluationLifecycle:
                 raise LifecycleError("review effort checkpoint cannot be negative")
             if measurement.get("review_elapsed_ms") is not None and Decimal(str(measurement["review_elapsed_ms"])) < 0:
                 raise LifecycleError("review elapsed checkpoint cannot be negative")
+            if measurement.get("active_effort_completeness", "complete") not in {"complete", "partial", "unavailable"}:
+                raise LifecycleError("review effort completeness must be complete, partial, or unavailable")
+            if measurement.get("elapsed_completeness", "unavailable") not in {"complete", "partial", "unavailable"}:
+                raise LifecycleError("review elapsed completeness must be complete, partial, or unavailable")
             self.active_case["review_measurement"] = measurement
             checkpoint["review_measurement"] = measurement
         self.active_case["checkpoints"].append(checkpoint)

@@ -42,7 +42,7 @@ from .results import CaseResult, derived_measurement_export, reconstruct_case_re
 from .verification import ValidationCheck, ValidationReport, validation_invoice_from_output, validate_workflow_output, validation_report_from_dict
 from .grounding import GroundingFinding, GroundingReport, ground_workflow_output, grounding_report_from_dict
 from .contracts import contract_from_dict, contract_to_dict, validate_evaluation_manifest
-from .evaluation_generation import EvaluationRecipe, GeneratedPopulation, generate_authorized_population, generate_development_fixture_population
+from .evaluation_generation import EvaluationRecipe, GeneratedPopulation, generate_authorized_population, generate_development_fixture_population, load_authored_recipe_file
 from .evaluation_lifecycle import EvaluationCoordinator, EvaluationLifecycle, EvaluationStore, LifecycleError, LifecycleStage, RESEARCH_DECISIONS, RESEARCH_DECISION_GUIDANCE
 from .evaluation_runtime import ControlledCaseView, ControlledWorkflowRunner
 from .evaluation_configuration import collect_frozen_configuration
@@ -67,7 +67,7 @@ __all__ = [
     "field_registry_contract",
     "ValidationCheck", "ValidationReport", "validation_invoice_from_output", "validate_workflow_output", "validation_report_from_dict",
     "GroundingFinding", "GroundingReport", "ground_workflow_output", "grounding_report_from_dict",
-    "EvaluationRecipe", "GeneratedPopulation", "generate_authorized_population", "generate_development_fixture_population",
+    "EvaluationRecipe", "GeneratedPopulation", "generate_authorized_population", "generate_development_fixture_population", "load_authored_recipe_file",
     "EvaluationCoordinator", "EvaluationLifecycle", "EvaluationStore", "LifecycleError", "LifecycleStage", "RESEARCH_DECISIONS", "RESEARCH_DECISION_GUIDANCE",
     "ControlledCaseView", "ControlledWorkflowRunner",
     "collect_frozen_configuration",

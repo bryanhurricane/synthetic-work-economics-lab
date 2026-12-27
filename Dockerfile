@@ -2,6 +2,7 @@ FROM python:3.12-slim
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
+COPY LICENSE NOTICE ./
 COPY app.py ./app.py
 COPY src/ ./src/
 COPY practice/invoice_processing/ ./practice/invoice_processing/

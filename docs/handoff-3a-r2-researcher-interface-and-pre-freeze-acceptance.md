@@ -1,54 +1,45 @@
 # Handoff 3A-R2 implementation report
 
-## Scope and boundary
+## Scope and decisions
 
-Baseline reviewed: `5cb5ac445d20d497f6fc760e03946358e88d2627`. This change implements the approved category hierarchy, researcher-facing evaluation workspace, dependency lock, and development-only UI integration. It does not freeze a formal configuration, create a formal evaluation population or seed, publish a formal commitment, or run controlled research.
+Baseline reviewed: `4a9e6301286b17cd327b3726795e469381089d73`. This implementation integrates the researcher-facing lifecycle controls with the existing `EvaluationCoordinator`, `EvaluationStore`, and `ControlledWorkflowRunner`. It clarifies the three top-level/four operational-category hierarchy and preserves the planned 24 cases, 12 per workflow, and ABBA allocation. It adds no new research hypothesis or scoring formula.
 
-All observed evaluation artifacts in this handoff were `development_fixture` records in isolated temporary storage. The local browser used mocked model behavior. The parent research repository and its session records were not used or modified.
+Lifecycle controls for preparation, decision approval, configuration freeze, recipe generation/sealing, commitment registration, controlled execution, lock, reference release, verification, scoring, and export are available at their corresponding lifecycle stages. The coordinator remains authoritative for prerequisites. Formal transitions were not performed. Recipe validation was tightened to reject a material-discrepancy reference with no explicitly authored discrepancy exposure. Development-fixture approval-shaped records remain labelled automation and cannot be interpreted as researcher decisions.
 
-## Integration decisions
+The reviewer execution route now accepts a formal run only after its authorized lifecycle transitions. Formal inference requires the exact frozen Ollama model identifier and digest in the local inventory. Mock execution is restricted to development fixtures. This is implementation availability, not research authorization.
 
-- The protocol now names three top-level categories—Routine (8), Discrepancy signals (8), and Exceptions (8)—and four operational types: Routine (8), benign variation (4), material discrepancy (4), and exception (8). Each retains a 4/2/2/4 manual and agent split as specified, 12 cases per workflow, the original ABBA allocation, and three expected Accept plus three expected Escalate outcomes per block.
-- `DatasetManifest` records the top-level parent for each operational category. Older manifests may derive that mapping from their existing operational category values. Validation checks both levels, the parent-child mapping, and presentation-position uniqueness within each workflow/block. Scored output aggregates both levels.
-- The approval workspace reuses `EvaluationCoordinator` and exposes the existing 13 decisions with proposal, consequence, documentation reference, current status, approved value, and provenance. A development run labels automated approval-shaped records explicitly as fixture data, never as researcher approval.
-- The controlled reviewer workspace uses `ControlledWorkflowRunner`, one assigned source invoice at a time, existing manual/agent workflow behavior, deterministic checks, preserved attempts, bounded recovery, terminal failure, and case locking. Formal freeze, formal recipes/generation, public commitment publication, and formal execution remain disabled under this assignment's authorization boundary.
-- `requirements-lock.txt` contains 39 exact package pins resolved for CPython 3.13 on macOS arm64. Its digest and observed versions are included in the candidate frozen configuration; a mismatch blocks candidate collection. The lock does not contain wheel hashes and does not establish cross-platform binary identity.
-- A restored active review timer is checkpointed as interrupted; saved active effort remains, while elapsed completeness becomes unavailable. Ordinary lifecycle transitions continue to use their existing atomic store and revision checks.
+Dependency reproducibility uses the existing packaging workflow and `requirements-lock.txt` (39 exact pins). The lock is bound into candidate frozen configuration, verified against the active interpreter, and checked by CI. It has no platform wheel hashes; the validated environment is CPython 3.13 on macOS arm64.
 
-## Validation evidence
+## Validation
 
-Commands run from the standalone laboratory root:
+Commands run from the repository root:
 
-| Command | Result |
+| Check | Result |
 | --- | --- |
-| `.venv/bin/pytest -q` | **286 passed, 12 subtests passed**. |
-| `.venv/bin/pytest -q tests/test_evaluation_runtime.py::test_24_case_development_rehearsal_through_workflows_scoring_and_economics` | **1 passed**. This is a complete service/coordinator development-fixture rehearsal with mocked execution, not browser interaction. |
-| `.venv/bin/pytest -q tests/test_workbench_app.py::WorkbenchApplicationTests::test_evaluation_workspace_can_start_isolated_development_fixture_run tests/test_evaluation_runtime.py::test_dependency_lock_exact_versions_verify_and_detect_drift` | **2 passed**. These use Streamlit AppTest, not a browser. |
+| `.venv/bin/pytest -q` | 294 tests and 12 subtests passed. |
+| `.venv/bin/pytest -q tests/test_evaluation_generation.py tests/test_evaluation_runtime.py tests/test_workbench_app.py::WorkbenchApplicationTests::test_streamlit_app_test_reviewer_controls_retain_and_score_fabricated_optional_po` | 17 passed. |
 | `.venv/bin/python -m compileall -q app.py src tests` | Passed. |
-| `.venv/bin/python -c 'import app; import synthetic_work_economics.experiments.invoice_processing as invoice; print(len(invoice.RESEARCH_DECISIONS))'` | Passed; import reports 13 decisions. |
-| `.venv/bin/python -m pip check` | No broken requirements. |
-| `verify_dependency_lock("requirements-lock.txt")` in project `.venv` | **Verified**, 39 pins, no mismatches, macOS arm64. |
-| Clean temporary venv: `python3 -m venv /private/tmp/swe-h3ar2-clean-venv`; `pip install -r requirements-lock.txt`; `pip install --no-build-isolation --no-deps -e .`; `pip check`; lock verification | **Passed**. The first isolated editable-install attempt without `--no-build-isolation` could not fetch build dependencies under sandbox network restrictions. Using the locked build backend succeeded and is now the documented command. |
-| `git diff --check` | Passed after final code, test, and documentation changes. |
+| Package import and decision inventory | Passed; 13 configured researcher decisions imported. |
+| `.venv/bin/python -m pip check` | Passed; no broken requirements. |
+| `verify_dependency_lock('requirements-lock.txt')` | Passed; 39 pins, no mismatches, CPython 3.13.0/macOS 27.2.1 arm64. |
+| `git diff --check` | Passed. |
 
-### Browser observation
+The suite includes complete service/coordinator development-fixture lifecycle coverage, lifecycle and restart tests, an AppTest reviewer-route regression for initial agent execution/timeout/replacement/human disposition/technical failure, and generation blinding/tier/reference checks. AppTest is application-level simulation, not browser evidence.
 
-Headless Chrome connected to the local Streamlit server on port 8766 with isolated temporary workbench/evaluation directories, `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1`, and `SWE_EVALUATION_MOCK_PROVIDER=1`. I navigated to the Evaluation workspace, started a 24-case `development_fixture` run, began the first frozen manual assignment, started its review timer, and observed its synthetic source invoice and deterministic-check interface. I also observed the explicit Accept/Escalate selection and reason-code control. The page withheld category, matching, and reference feedback.
+## Browser observation and limitation
 
-This was genuine browser interaction, not AppTest, but it did **not** complete and score all 24 cases in the browser. The browser run is therefore partial acceptance evidence. The screenshot at [development-reviewer.png](handoff-3a-r2-evidence/development-reviewer.png) shows only a development fixture's disposition control; it contains no reference answer. No screenshot of final scoring or a complete 24-case browser lifecycle is claimed.
+A loopback-only Streamlit process used isolated storage under `/private/tmp`, with development fixture and mock-provider flags enabled. Headless Chrome rendered the actual Evaluation workspace. I observed the locked startup screen, the isolated development-fixture gate, and a started development fixture at `Controlled Execution` with its first frozen manual assignment. The browser also showed the displayed workflow/block position and commitment metadata control.
 
-The first temporary Streamlit process used its default bind and printed network/external URLs. I stopped it and restarted the temporary server bound to `127.0.0.1`; the follow-up process is loopback-only. The exposed interval contained only the isolated development fixture. No formal data or historical researcher records were present. This is recorded as a browser-validation process limitation; future acceptance runs should bind loopback from startup.
+The browser automation could not reliably update Streamlit's controlled identity input, so no case submission or full browser lifecycle is claimed. The existing `docs/handoff-3a-r2-evidence/development-reviewer.png` is an earlier development-only reviewer screenshot; it is not evidence of completion, scoring, or the full lifecycle. No new screenshots of blocking, all four blocks, final locking, or post-verification export were captured. Therefore the required real-browser 24-case sequence, negative browser controls, and requested screenshot set remain incomplete.
 
-No live Ollama execution was performed. Provider behavior in the full lifecycle test and local UI run was mocked. No forced process-kill validation was performed.
+The provider was mocked. Ollama was not available for live execution. No forced process-kill rehearsal, Windows/Linux native install, Docker runtime, or ARM64 container execution was performed here. The prior clean isolated environment installation evidence remains limited to its recorded macOS environment; CI has been added but no remote workflow result is claimed.
 
-## Remaining researcher decisions and limitations
+## Research and artifact boundary
 
-- The 13 actual researcher decisions remain for the researcher to record in a formal preparation record. Automated development-fixture approval-shaped records are explicitly non-research data.
-- Formal freeze, formal generation, formal commitment publication, and formal controlled execution remain disabled. The interface prepares and displays a candidate but does not provide an authorized formal freeze path in this handoff.
-- The required real-browser 24-case acceptance—including representative acceptance blocking, agent timeout/recovery, technical-failure closure, all four blocks, 24 locked outcomes, reference release, verification, scoring, and reproducibility export—was not completed. The service-level rehearsal covers a full 24-case lifecycle; it is not a substitute for that browser gate.
-- No independent custody, cross-process forced-kill recovery, live provider suitability, Windows/Linux install, Docker or ARM64 container runtime was verified. The lock has exact pins but no hashes for native wheels.
-- The scored Evaluation workspace presents the existing economics reconstruction and category summaries. Broader Calculator scenario exploration remains in the general Economics Calculator workspace rather than being duplicated inside Evaluation.
+The browser-created record was explicitly `development_fixture` and stored only in the temporary path above. The formal evaluation population, evaluation seed, answer key, and formal/public commitment were not created or accessed. No researcher methodology decisions were recorded. Formal freeze, formal generation, formal controlled execution, and reference release were not triggered. Practice/session records and the parent research repository were not modified.
+
+The actual 13 methodology decisions, approved values, model/digest/runtime, independent custody process, interruption policy, and release authorization remain researcher decisions. A local SHA-256 commitment does not establish independent custody. No formal evaluation or article findings may be inferred from these checks.
 
 ## Readiness determination
 
-**Readiness cannot be established because essential verification remains incomplete.** The code and service-level lifecycle are ready for independent acceptance review, but this handoff's required full browser lifecycle and screenshots were not completed. Do not freeze or begin the actual evaluation until independent acceptance and separate researcher authorization.
+**Readiness cannot be established because essential verification remains incomplete.** The application and coordinator checks pass, and the researcher lifecycle controls are integrated, but the mandatory full browser-driven 24-case development-fixture rehearsal and screenshots were not completed. Independent final pre-freeze acceptance should remain pending until that browser gate is completed and the researcher has reviewed the outstanding methodology and custody decisions. This implementation does not authorize freezing or beginning the actual evaluation.

@@ -51,13 +51,15 @@ Open the local URL printed by Streamlit. Stop the server with **Ctrl+C** in its 
 - **Practice** supports manual review and agent-assisted review. Both use the same source invoices and final Accept/Escalate boundary. A model recommendation is provisional; the human reviewer decides.
 - **Results** reconstructs recorded practice, including attempts, failures, recoveries, active human effort, costs, correctness, exposure, and evidence exports.
 - **Model Manager** can inspect the configured Ollama service and its installed models. Model installation and removal require explicit user action and are unavailable when the workbench's safety conditions are not met.
-- **Evaluation** has a local researcher readiness workspace. It records methodology decisions and exposes a clearly labeled development-fixture rehearsal when `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1`. The fixture path is not formal research; formal freeze, population generation, and controlled evaluation remain unavailable in this implementation handoff.
+- **Evaluation** has a researcher readiness workspace and a gated lifecycle interface for preparation, methodology decisions, configuration review, generation, commitment registration, controlled execution, release, verification, scoring, and export. Each transition is validated by the lifecycle coordinator. Development fixtures remain separate from formal research and are not findings. Public and demonstration deployments cannot access this workspace.
 
 ## Ollama and local models
 
 The Calculator, Overview, and prerecorded Demonstration work without Ollama. Agent-assisted Practice requires an Ollama service configured at `SWE_OLLAMA_BASE_URL`; the default is `http://localhost:11434`.
 
 Install Ollama using its [official downloads](https://ollama.com/download) and OS-specific instructions. The application does not install Ollama, start its service, or download models automatically. Use Model Manager or Ollama's own tools to manage a model only when you choose to do so. No model weights are included in this repository.
+
+Practice runtime settings can explicitly set a context window and seed; a configured seed of `0` is preserved. Ollama's records do not confirm effective values for these settings, so requested values remain distinct from runtime-confirmed settings. For an isolated controlled-workspace development check, start the app with `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` and `SWE_ENABLE_DEVELOPMENT_LIVE_PROVIDER=1`. The local Evaluation workspace then allows an explicit installed-model and digest selection. This creates only a `development_fixture` run and makes no model downloads. It is not a formal model approval or experimental run.
 
 Token prices and local compute allocations are optional economic assumptions. They are not provider invoices. Unknown telemetry remains unknown, and a configured zero remains distinct from an unavailable value.
 
@@ -83,7 +85,7 @@ docker run --rm -p 127.0.0.1:8501:8501 \
   synthetic-work-economics-lab
 ```
 
-Docker Desktop provides `host.docker.internal` on macOS and Windows. On Linux, host access may require `--add-host=host.docker.internal:host-gateway`. Ollama runs separately from this container. Docker execution and ARM64 deployment are **documented but not verified in this extraction**; check the deployment and hardware-specific prerequisites before relying on them.
+Docker Desktop provides `host.docker.internal` on macOS and Windows. On Linux, host access may require `--add-host=host.docker.internal:host-gateway`. Ollama runs separately from this container. The CI matrix checks Python 3.11–3.13 on Linux, macOS, and Windows. The exact dependency lock is resolved for CPython 3.13 / macOS arm64 and is verified in its dedicated CI job; cross-platform wheel identity is not claimed. Docker runtime and ARM64 execution still require validation on the target platform.
 
 ## Research method and boundaries
 

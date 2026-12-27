@@ -79,6 +79,10 @@ The matching protocol must define exact numeric boundaries and deterministic tie
 Each case's attributes and matching relationship are recorded in the dataset manifest.
 A case outside the predefined matching tolerances must be regenerated or rematched before execution. Matching criteria cannot be relaxed after results are observed.
 Matching improves comparability. It does not establish statistical equivalence.
+
+Deterministic matching tiers in the current implementation are: invoice total `< $1,000` low, `$1,000–<$5,000` medium, and `≥ $5,000` high; a missing total is `unknown`. Line-item counts are one `single`, two through four `few`, and five or more `many`; zero or missing is `unknown`. Discrepancy severity is `none` for routine cases, `low` for documented benign variation, and `high` for material discrepancy and exception cases. Affected-field count is none at zero, low for one or two, and high above two; missing is `unknown`. Financial exposure is none at confirmed zero, low for a positive amount through `$100`, and high above `$100`; unknown remains `unknown`. Exception complexity counts the four defined signals—missing required fields, missing documentation, ambiguous lines, and business-rule conflicts—as none for zero, low for one, medium for two or three, and high for four or more. Severity and complexity tiers must match exactly; benign discrepancy cases match benign cases and material discrepancy cases match material cases.
+
+Known nonnegative invoice totals must share the same band and differ by no more than 10% of the smaller total. Zero matches only zero. A missing total matches only another missing total. Exposure must match by tier, with unknown matching only unknown. Matching does not add or impute missing totals or exposure.
 2.4 Execution blocks
 Each workflow's 12 cases are divided into two six-case blocks.
 Every block contains two Routine cases, one benign-variation case, one material-discrepancy case, and two Exceptions. In top-level aggregation this is two Routine, two Discrepancy signals, and two Exceptions. Each block has three expected Accept and three expected Escalate outcomes.
@@ -138,22 +142,10 @@ Every applicable field must distinguish:
 •	Validated value.
 •	Unresolved value.
 •	Reviewer-modified value.
-
-3.5 Operational deterministic verification refinement (practice implementation)
-The operational workflow now applies the shared deterministic invoice rule engine to structured values supplied by each workflow. The validator builds its rule input from extracted or reviewer-entered values only; it does not fill omissions from the source invoice or reference answer. Each reported check is passed, failed, not applicable, or unable to verify. Missing context remains unresolved.
-
-Responsibility remains distinct: the agent interprets and extracts; deterministic software calculates and applies predefined rules; the human reviews, corrects, and chooses Accept or Escalate; the scorer compares the locked submission with separately authored reference answers after submission. Deterministic findings are visible verification evidence and do not replace the agent recommendation or reviewer decision. Unsafe deterministic findings do not enforce a real payment block in this synthetic workbench.
-
-The same validator is available to manual and agent-assisted workflows over their respective structured values. This preserves equivalent access to rule checks; the treatment remains agent assistance versus manual processing. Development observations recorded before this refinement are not directly comparable to later practice runs or a future controlled evaluation. Final implementation and protocol must be reviewed and frozen before any evaluation data are generated. This remains a bounded synthetic engineering demonstration, not a production accounts-payable system; deterministic validation does not establish institutional authorization or eliminate extraction and human errors.
-
-3.6 Practice readiness controls
-Practice grounding compares output fields with the original invoice and its supporting documents, independently of business-rule validation and reference scoring. Source mismatches and missing or ambiguous values remain visible; the validator never overwrites workflow fields. Invoice and document content are included as untrusted data in a request scoped to one invoice. No previous invoice output, reviewer correction, session history, or reference answer is intentionally included in the next model request. The local provider's internal caching or state behavior is not asserted.
-
-The workbench retains source snapshots, attempts, model output, initial/final grounding and rule reports, reviewer changes, disposition, and post-submission practice scoring separately. It fingerprints session settings and persisted attempts/decisions and checks evidence consistency before Results are scored. Fingerprints do not prove independent custody. Historical sessions lacking these additions are preserved and labeled unverified. Model and request provenance distinguishes values reported by Ollama, configured options, and unavailable context-window, seed, application-commit, or runtime metadata. This operational refinement is practice-only and is not formal evaluation authorization or a freeze.
 •	Waiver or unresolved reason, where applicable.
-Escalation does not excuse failure to extract information that is available and unambiguous.
-Conversely, a workflow must not be penalized for failing to supply information the source does not contain or cannot reliably establish.
-The output and reference-answer schemas must encode these distinctions consistently.
+
+Escalation does not excuse failure to extract information that is available and unambiguous. Conversely, a workflow must not be penalized for failing to supply information the source does not contain or cannot reliably establish. The output and reference-answer schemas must encode these distinctions consistently.
+
 3.5 Escalation reason codes
 The experiment uses a finite set of deterministic reason codes.
 Code	Trigger
@@ -164,9 +156,7 @@ ARITHMETIC_DISCREPANCY	Line, tax, subtotal, or total calculations do not reconci
 FIELD_MISMATCH	Material fields conflict or cannot be reconciled.
 BUSINESS_RULE_CONFLICT	A defined business rule prevents safe acceptance.
 Primary and secondary reasons
-Each escalated case receives one primary escalation reason code, selected through a deterministic precedence rule.
-All triggered rules and applicable secondary reason codes remain recorded in the reference answer and workflow event data.
-This preserves a consistent primary scoring target without discarding evidence about additional failures.
+Each escalated case receives one primary escalation reason code, selected through a deterministic precedence rule. All triggered rules and applicable secondary reason codes remain recorded in the reference answer and workflow event data. This preserves a consistent primary scoring target without discarding evidence about additional failures.
 The precedence order, exclusive trigger definitions, and treatment of overlapping conditions must be documented and frozen before evaluation.
 For each code, define:
 •	Exact trigger conditions.
@@ -175,8 +165,19 @@ For each code, define:
 •	Primary-code precedence.
 •	Secondary-code behavior.
 •	Deterministic scoring criteria.
-Correct escalation requires a genuine escalation condition, the correct primary reason code, and accurate required known fields.
-Unnecessary escalation, an incorrect primary reason, or materially incorrect required fields constitutes an unsuccessful outcome.
+Correct escalation requires a genuine escalation condition, the correct primary reason code, and accurate required known fields. Unnecessary escalation, an incorrect primary reason, or materially incorrect required fields constitutes an unsuccessful outcome.
+
+3.6 Operational deterministic verification refinement (practice implementation)
+The operational workflow now applies the shared deterministic invoice rule engine to structured values supplied by each workflow. The validator builds its rule input from extracted or reviewer-entered values only; it does not fill omissions from the source invoice or reference answer. Each reported check is passed, failed, not applicable, or unable to verify. Missing context remains unresolved.
+
+Responsibility remains distinct: the agent interprets and extracts; deterministic software calculates and applies predefined rules; the human reviews, corrects, and chooses Accept or Escalate; the scorer compares the locked submission with separately authored reference answers after submission. Deterministic findings are visible verification evidence and do not replace the agent recommendation or reviewer decision. Unsafe deterministic findings do not enforce a real payment block in this synthetic workbench.
+
+The same validator is available to manual and agent-assisted workflows over their respective structured values. This preserves equivalent access to rule checks; the treatment remains agent assistance versus manual processing. Development observations recorded before this refinement are not directly comparable to later practice runs or a future controlled evaluation. Final implementation and protocol must be reviewed and frozen before any evaluation data are generated. This remains a bounded synthetic engineering demonstration, not a production accounts-payable system; deterministic validation does not establish institutional authorization or eliminate extraction and human errors.
+
+3.7 Practice readiness controls
+Practice grounding compares output fields with the original invoice and its supporting documents, independently of business-rule validation and reference scoring. Source mismatches and missing or ambiguous values remain visible; the validator never overwrites workflow fields. Invoice and document content are included as untrusted data in a request scoped to one invoice. No previous invoice output, reviewer correction, session history, or reference answer is intentionally included in the next model request. The local provider's internal caching or state behavior is not asserted.
+
+The workbench retains source snapshots, attempts, model output, initial/final grounding and rule reports, reviewer changes, disposition, and post-submission practice scoring separately. It fingerprints session settings and persisted attempts/decisions and checks evidence consistency before Results are scored. Fingerprints do not prove independent custody. Historical sessions lacking these additions are preserved and labeled unverified. Model and request provenance distinguishes values reported by Ollama, configured options, and unavailable context-window, seed, application-commit, or runtime metadata. This operational refinement is practice-only and is not formal evaluation authorization or a freeze.
 4. Schemas and scoring
 4.1 Schema contracts
 The schemas must cover the following:
@@ -414,27 +415,19 @@ An incorrect approval represents a control failure and potential exposure. It do
 Potential exposure must be calculated using predefined rules appropriate to the type of incorrect approval. Where an unsafe approval places the entire invoice at risk, the invoice value may be used. Where the exposure is limited to a quantified discrepancy, that amount must be reported separately.
 Later reconciliation is outside the primary workflow boundary. A downstream correction does not retroactively convert an incorrect workflow approval into a correct disposition.
 6.6 Break-even analysis
-Define category-specific cost differences:
-•	(\Delta_r): manual cost minus agent-assisted cost for routine invoices.
-•	(\Delta_d): manual cost minus agent-assisted cost for discrepancy-signal invoices.
-•	(\Delta_e): manual cost minus agent-assisted cost for exception invoices.
-Let:
-•	(p_r): routine workload proportion.
-•	(p_d): discrepancy-signal workload proportion.
-•	(p_e): exception workload proportion.
-Where:
-[
-p_r+p_d+p_e=1
-]
-Overall expected cost difference:
-[
-\Delta=p_r\Delta_r+p_d\Delta_d+p_e\Delta_e
-]
+Define category-specific cost differences as manual cost minus agent-assisted cost: `Δr` for routine work, `Δd` for discrepancy-signal work, and `Δe` for exceptions. Let `pr`, `pd`, and `pe` be the respective workload proportions, where `pr + pd + pe = 1`.
+
+The overall expected cost difference is:
+
+```text
+Δ = pr·Δr + pd·Δd + pe·Δe
+```
 A positive result means the agent-assisted workflow has lower expected cost under the specified assumptions. A negative result means the manual workflow has lower expected cost.
-Where a simplified two-category model is appropriate, and routine work saves money while exceptions cost more:
-[
-p^*=\frac{-\Delta_e}{\Delta_r-\Delta_e}
-]
+Where a simplified two-category model is appropriate, and routine work saves money while exceptions cost more, the routine-work break-even proportion is:
+
+```text
+p* = -Δe / (Δr - Δe)
+```
 The primary analysis must use the three-category model and calculate the break-even boundary across workload mixes.
 If all category-specific cost differences have the same sign, there is no interior break-even point.
 Observed batch results must be separated from illustrative workload-mix scenarios. Scenario analysis is not observed performance.
@@ -479,128 +472,26 @@ Disclose:
 •	Any deviations from the frozen protocol.
 The findings must be allowed to disagree with the original premise.
 8. Repository structure
-agentic-workflow-economics/
-├── README.md
-├── LICENSE
-├── CITATION.cff
-├── docs/
-│   ├── experiment-protocol.md
-│   ├── methodology-and-limitations.md
-│   ├── business-rules.md
-│   ├── acceptance-criteria.md
-│   ├── escalation-reason-codes.md
-│   ├── field-classification.md
-│   ├── development-and-freeze.md
-│   ├── randomization-and-commitment.md
-│   ├── cost-accounting.md
-│   ├── execution-guide.md
-│   └── results-and-interpretation.md
-├── schemas/
-│   ├── invoice-input.schema.json
-│   ├── workflow-output.schema.json
-│   ├── reference-answer.schema.json
-│   ├── event-log.schema.json
-│   ├── dataset-manifest.schema.json
-│   └── financial-exposure.schema.json
-├── practice/
-│   ├── practice-invoices/
-│   ├── practice-reference-answers/
-│   └── development-notes.md
-├── generator/
-│   ├── generate_invoices.py
-│   ├── generate_reference_answers.py
-│   └── validate_dataset.py
-├── randomization/
-│   ├── generate_seed.py
-│   ├── assign_cases.py
-│   ├── seal_artifacts.py
-│   ├── commitment.py
-│   └── verify_commitment.py
-├── datasets/
-│   ├── manual/
-│   ├── agent/
-│   ├── dataset-manifest.json
-│   └── reference-answers/
-├── workflows/
-│   ├── manual-workflow/
-│   └── agent-assisted-workflow/
-├── logging/
-│   ├── event_logger.py
-│   └── event-log-example.jsonl
-├── analysis/
-│   ├── score_results.py
-│   ├── calculate_costs.py
-│   ├── break_even_analysis.py
-│   └── results_notebook.ipynb
-└── results/
-    ├── case-level-results.csv
-    ├── outcome-summary.csv
-    ├── cost-summary.csv
-    ├── financial-exposure.csv
-    └── figures/
-The repository is the implementation and evidence layer. It contains the complete protocol, schemas, business rules, practice fixtures, frozen configuration, generators, randomization, commitment verification, logs, scoring, cost calculations, and reproducibility artifacts.
-9. Implementation plan
-The project is organized into four handoffs. Each handoff is a validation gate, not simply a collection of files to generate.
-Handoff 1: Contracts and rules
-1.	Define the invoice-input, workflow-output, reference-answer, event-log, dataset-manifest, and financial-exposure schemas.
-2.	Define field classifications and case-level applicability.
-3.	Define deterministic business rules and acceptance criteria.
-4.	Define escalation reason codes, primary-code precedence, and secondary triggered-rule recording.
-5.	Define matching tolerances and financial-exposure calculations.
-6.	Test schema validity and rule behavior using known examples.
-Deliverables: schemas/, business-rule documents, acceptance criteria, escalation reason codes, and field-classification contract.
-Exit condition: All schemas validate, the rules are deterministic, and positive and negative tests demonstrate the expected behavior.
-Handoff 2: Practice, implementation, and freeze
-7.	Build the separate practice dataset and reference answers.
-8.	Develop and test the manual and agent-assisted workflows using practice cases.
-9.	Build event logging and verify that event sequences support cost reconstruction.
-10.	Build scoring and cost-calculation code and test it against known practice outcomes.
-11.	Build and test evaluation generation, assignment, sealing, and canonicalization code.
-12.	Freeze and commit the complete implementation, model configuration, prompts, rules, schemas, scoring, retry limits, and dependencies.
-Deliverables: Practice fixtures, workflow implementations, tested analysis code, generation and sealing code, development notes, and freeze record.
-Exit condition: The practice workflow and all supporting components pass validation. The frozen implementation is committed before evaluation data are generated.
-Handoff 3: Generate, commit, and execute
-13.	Generate the evaluation seed, 24 cases, reference answers, and matching manifest.
-14.	Seal the seed, answer key, and category manifest at creation.
-15.	Assign and stratify the four six-case blocks.
-16.	Publish the canonical SHA-256 commitment before execution.
-17.	Execute the four blocks in manual-agent-agent-manual order.
-18.	Lock reviewer decisions before releasing the reference answers.
-Deliverables: Evaluation dataset, protected artifacts, assignment manifest, public commitment, validated event logs, and locked workflow outputs.
-Exit condition: All cases have completed or have a documented protocol-defined failure state, reviewer decisions are locked, and the reference-answer commitment is ready for verification.
-Handoff 4: Score, analyze, and publish
-19.	Release the seed and reference answers, verify the commitment, score results, calculate costs and exposure, analyze break-even boundaries, and publish reproducibility artifacts.
-20.	Write the LinkedIn article using actual findings.
-Deliverables: Scored results, cost and exposure summaries, analysis scripts, figures, reproducibility record, and post-execution article.
-Exit condition: Results are reproducible from the published artifacts, limitations and deviations are documented, and the article reflects observed evidence rather than anticipated outcomes.
-10. LinkedIn article plan
-Title: From Generated Output to Accepted Work
-Subtitle: A Small Experiment in the Economics of Agentic Workflows
-The article is written only after execution and analysis. The repository holds the evidence; the article presents the argument and interpretation.
-1.	The finding. Lead with the most consequential actual result. If the agent lowers Accepted-Outcome Cost while producing false accepts, lead with that tension.
-2.	The promise of automation. Explain why generating an invoice summary is not the same as producing work ready for downstream use.
-3.	Two workflows, one standard. Introduce the 24-case experiment, matched workflows, practice separation, and development freeze. Link the repository for the full methodology.
-4.	Generated, accepted, correct. Explain the difference between an output, an approval, and a verified-correct disposition.
-5.	What was measured. Cover generation cost, Accepted-Outcome Cost, correctly accepted and dispositioned outcomes, human effort, verification, and exposure.
-6.	What happened. Present actual results, raw counts, category-level differences, extraction and disposition performance, and financial exposure.
-7.	Where economics change. Explain observed break-even findings and workload sensitivity. Separate observed results from illustrative scenarios.
-8.	What this does and does not establish. State the engineering contribution and limitations without claiming universal savings or production-scale performance.
-9.	The next engineering problem. Explore how to reduce unnecessary verification without weakening assurance, and what evidence is needed before institutional reliance.
-Closing passage
-The objective is not to make an AI agent generate an invoice summary as cheaply as possible.
-It is to engineer a workflow that consistently produces work worth accepting, at a cost that makes economic sense.
-The output is not the product. The accepted work is.
-11. Governing principles
-•	Development precedes evaluation.
-•	Protocol precedes result.
-•	Result precedes publication.
-•	Acceptance is not proof of correctness.
-•	Correct escalation is a successful disposition.
-•	Unusual does not automatically mean unacceptable.
-•	Missing source information must not be confused with a workflow extraction failure.
-•	Extraction, validation, and disposition accuracy are distinct measurements.
-•	Economic efficiency does not excuse unacceptable error exposure.
-•	Matching criteria, scoring rules, and stopping conditions are frozen before evaluation.
-•	Cryptographic integrity is not independent custody.
-•	The experiment must be capable of disproving its own premise.
-Implementation directive: Begin with Handoff 1. Validate the contracts and deterministic rules before advancing to practice development. Do not generate evaluation cases, tune against evaluation data, or draft findings before the appropriate protocol gates have been satisfied.
+
+The protocol is implemented in the existing standalone laboratory. The layout below maps its operational components; it is not a second package or a required directory template.
+
+```text
+app.py                                  Streamlit researcher and practice workbench
+src/synthetic_work_economics/
+  economics/                            General cost, outcome, comparison, sensitivity
+  providers/                            Provider-neutral request and execution contracts
+  ollama/                               Ollama adapter and model discovery
+  experiments/invoice_processing/       Invoice rules, workflows, scoring, matching,
+                                        evaluation lifecycle, generation, sealing, results
+schemas/                                JSON contracts and shared field state
+practice/invoice_processing/            Separate synthetic practice cases and references
+tests/                                  Unit, integration, lifecycle, and AppTest coverage
+docs/                                   Protocol, architecture, deployment, economics,
+                                        readiness, and handoff evidence
+```
+
+Protected evaluation records are created only by the authorized lifecycle and stored outside version control. No formal population, seed, assignment manifest, reference key, or result is included in this repository.
+
+9. Implementation and publication boundary
+
+Implementation handoff planning and the proposed article outline are maintained separately in `implementation-and-publication-plan.md`. They do not alter the population, case composition, workflow order, scoring, economic definitions, or evidence-custody requirements specified here. Publication requires completed execution and analysis; anticipated outcomes must not be presented as findings.

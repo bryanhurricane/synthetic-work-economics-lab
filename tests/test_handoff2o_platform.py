@@ -173,8 +173,27 @@ class PlatformPersistenceAndRestrictionsTests(unittest.TestCase):
         self.assertIn("USER 10001:10001", dockerfile)
         self.assertIn('VOLUME ["/data/workbench"]', dockerfile)
         self.assertIn("COPY practice/invoice_processing/", dockerfile)
+        self.assertIn("COPY LICENSE NOTICE ./", dockerfile)
         self.assertNotIn("COPY . /app", dockerfile)
         self.assertIn("SWE_WORKBENCH_DIR=/data/workbench", dockerfile)
+        ignored = (root / ".dockerignore").read_text()
+        self.assertIn("tests", ignored)
+        self.assertIn("docs", ignored)
+        self.assertIn("data", ignored)
+
+    def test_practice_executor_carries_requested_context_window_and_zero_seed(self):
+        from synthetic_work_economics.models import ModelIdentity
+        from synthetic_work_economics.ollama import OllamaProvider
+        model = ModelIdentity("ollama", "local-model:latest", digest="sha256:practice", parameter_size="4B", quantization="Q4_K_M")
+        provider = OllamaProvider(OllamaClient(transport=lambda *_: (503, "unavailable")))
+        executor = app._practice_agent_executor(
+            provider, model,
+            {"ollama_timeout_seconds": 180, "ollama_context_window": 4096, "ollama_seed": 0},
+            None, None, "unknown",
+        )
+        self.assertEqual(executor.timeout_seconds, 180)
+        self.assertEqual(executor.context_window, 4096)
+        self.assertEqual(executor.seed, 0)
 
 
 if __name__ == "__main__":

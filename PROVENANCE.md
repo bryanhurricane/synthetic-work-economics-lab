@@ -46,3 +46,7 @@ The source commit passed 272 tests and 12 subtests in the parent repository. In 
 - No controlled evaluation artifacts are present or generated. Evaluation remains locked.
 - Researcher approval of matching/materiality criteria and an explicit model/configuration choice remain separate gates. No freeze is declared.
 - Practice references and scripted demonstrations support software validation only. Their timings and outcomes are not experimental findings.
+
+## Handoff 3B repository note
+
+The source-lineage section above describes the extraction boundary. Since extraction, the standalone repository has added internal handoff notes and a labeled development-fixture screenshot under `docs/`. These files are retained for implementation traceability but are not automatically part of a proposed public reproducibility package. See `docs/public-documentation-inventory.md` for the release-inventory proposal. No formal population or research evidence is stored here.

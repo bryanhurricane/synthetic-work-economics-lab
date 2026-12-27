@@ -25,7 +25,8 @@ from synthetic_work_economics.experiments.invoice_processing import (
     OllamaAgentExecutor, WorkflowOutput, WorkflowRun, EventLog, WorkbenchStore, contract_from_dict,
     contract_to_dict, derived_measurement_export, load_practice_invoices, load_practice_references, new_session,
     now_utc, reconstruct_session_results, scoring_explanation, summarize_batch, verify_session_evidence,
-    EvaluationCoordinator, EvaluationStore, LifecycleError, LifecycleStage, RESEARCH_DECISIONS, RESEARCH_DECISION_GUIDANCE,
+    EvaluationCoordinator, EvaluationStore, EvaluationRecipe, generate_authorized_population, load_authored_recipe_file,
+    LifecycleError, LifecycleStage, RESEARCH_DECISIONS, RESEARCH_DECISION_GUIDANCE,
     grounding_report_from_dict, validation_report_from_dict, validate_workflow_output, ground_workflow_output, sha256_commitment,
     workflow_cost,
 )
@@ -115,8 +116,8 @@ class _EvaluationDevelopmentMockExecutor:
         record = ExecutionRecord(
             provider_id="development-fixture-mock", provider_model_id=self.model_name,
             model_display_name=self.model_name, model_version_or_digest=self.model_identity.digest,
-            input_tokens=20, output_tokens=10, input_token_source="mocked", output_token_source="mocked",
-            prompt_eval_duration_ms=Decimal("2"), generation_duration_ms=Decimal("3"), total_duration_ms=Decimal("5"),
+            input_tokens=None, output_tokens=None, input_token_source="unavailable", output_token_source="unavailable",
+            load_duration_ms=Decimal("0"), prompt_eval_duration_ms=Decimal("2"), generation_duration_ms=Decimal("3"), total_duration_ms=Decimal("5"),
             status="error" if failed else "completed", timestamp_utc=now_utc(), workload_id=invoice.case_id,
             run_id=f"development-{invoice.case_id}-{attempt}", response_text=None if failed else "development fixture response",
             error_type="timeout" if failed else None, error_message="simulated development timeout" if failed else None,
@@ -132,7 +133,7 @@ def _evaluation_checkpoint(coordinator, run_id: str, status: str, actor: str, me
     coordinator.transition(run_id, "checkpoint_active_case", status=status, actor=actor, note=note, review_measurement=dict(measurement))
 
 
-def _evaluation_review_timer(st, coordinator, record, actor: str) -> tuple[Decimal, Decimal | None] | None:
+def _evaluation_review_timer(st, coordinator, record, actor: str) -> tuple[Decimal, Decimal | None, str] | None:
     active = record.active_case
     case_id = active["case_id"]
     run_id = record.run_id
@@ -142,17 +143,18 @@ def _evaluation_review_timer(st, coordinator, record, actor: str) -> tuple[Decim
     if timer is None:
         initial_status = saved.get("timer_status", "not_started")
         if saved.get("timer_status") == "active":
-            saved = {**saved, "timer_status": "interrupted", "review_elapsed_ms": None, "elapsed_completeness": "unavailable"}
+            saved = {**saved, "timer_status": "interrupted", "active_effort_completeness": "partial", "review_elapsed_ms": None, "elapsed_completeness": "unavailable"}
             _evaluation_checkpoint(coordinator, run_id, "interrupted", actor, saved, "Browser or process state was lost during an active review interval.")
             initial_status = "interrupted"
         elapsed_value = saved.get("review_elapsed_ms")
         elapsed_complete = initial_status == "not_started" or saved.get("elapsed_completeness") == "complete"
-        timer = {"started": None, "last": None, "active_ms": Decimal(str(saved.get("active_human_effort_ms", "0"))), "elapsed_ms": Decimal(str(elapsed_value)) if elapsed_value is not None else (Decimal("0") if elapsed_complete else None), "elapsed_complete": elapsed_complete, "status": initial_status}
+        effort_completeness = saved.get("active_effort_completeness", "partial" if initial_status == "interrupted" else "complete")
+        timer = {"started": None, "last": None, "active_ms": Decimal(str(saved.get("active_human_effort_ms", "0"))), "elapsed_ms": Decimal(str(elapsed_value)) if elapsed_value is not None else (Decimal("0") if elapsed_complete else None), "elapsed_complete": elapsed_complete, "effort_completeness": effort_completeness, "status": initial_status}
         st.session_state[key] = timer
     now = time.monotonic()
     if timer["started"] is None:
         if timer["status"] in {"paused", "interrupted"}:
-            st.warning("Review timing was interrupted. Saved active effort is retained; total elapsed completeness remains unavailable.")
+            st.warning("Review timing was interrupted. Saved active effort is retained as a partial lower bound; elapsed completeness remains unavailable.")
             if not st.button("Resume assigned review", key=f"{key}-resume"):
                 return None
         elif not st.button("Begin assigned review", key=f"{key}-begin", type="primary"):
@@ -162,7 +164,7 @@ def _evaluation_review_timer(st, coordinator, record, actor: str) -> tuple[Decim
         timer["last"] = now
         timer["status"] = "active"
         st.session_state["controlled-evaluation-active-timer-key"] = key
-        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "active"}
+        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "active_effort_completeness": timer["effort_completeness"], "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "active"}
         _evaluation_checkpoint(coordinator, run_id, "active", actor, measurement)
         st.rerun()
         return None
@@ -174,16 +176,16 @@ def _evaluation_review_timer(st, coordinator, record, actor: str) -> tuple[Decim
     if st.button("Pause assigned review", key=f"{key}-pause"):
         timer["started"] = None
         timer["status"] = "paused"
-        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "paused"}
+        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "active_effort_completeness": timer["effort_completeness"], "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "paused"}
         _evaluation_checkpoint(coordinator, run_id, "paused", actor, measurement, "Researcher paused assigned review.")
         st.rerun()
         return None
-    measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "active"}
+    measurement = {"active_human_effort_ms": str(timer["active_ms"]), "active_effort_completeness": timer["effort_completeness"], "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "active"}
     _evaluation_checkpoint(coordinator, run_id, "active", actor, measurement)
     st.session_state["controlled-evaluation-active-timer-key"] = key
     effort = timer["active_ms"]
     elapsed = Decimal(str(timer["elapsed_ms"])) if timer["elapsed_ms"] is not None else None
-    return effort, elapsed
+    return effort, elapsed, timer["effort_completeness"]
 
 
 def _pause_controlled_evaluation_timer(st) -> None:
@@ -202,14 +204,14 @@ def _pause_controlled_evaluation_timer(st) -> None:
     coordinator = EvaluationCoordinator(store)
     record = store.load(run_id)
     if record.active_case and record.active_case.get("case_id") == case_id:
-        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "paused"}
+        measurement = {"active_human_effort_ms": str(timer["active_ms"]), "active_effort_completeness": timer["effort_completeness"], "review_elapsed_ms": str(timer["elapsed_ms"]) if timer["elapsed_ms"] is not None else None, "elapsed_completeness": "complete" if timer["elapsed_complete"] else "unavailable", "timer_status": "paused"}
         _evaluation_checkpoint(coordinator, run_id, "paused", "evaluation workbench", measurement, "Paused when researcher navigated away from Evaluation.")
     st.session_state.pop("controlled-evaluation-active-timer-key", None)
 
 
 def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, store: EvaluationStore, record) -> None:
-    if record.run_kind != "development_fixture":
-        st.error("Formal case execution is not authorized in this implementation handoff. The saved record is retained and no case is exposed.")
+    if record.run_kind not in {"development_fixture", "formal_evaluation"}:
+        st.error("This lifecycle record is not authorized for controlled case execution. No case was exposed.")
         return
     runner = ControlledWorkflowRunner(coordinator)
     actor = st.text_input("Researcher / reviewer identity for this assigned case", key=f"evaluation-reviewer-{record.run_id}")
@@ -261,7 +263,7 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
         output, action = _output_editor(st, view.invoice, "manual", key_prefix=f"evaluation-{record.run_id}-{view.case_id}-manual")
         if output is not None:
             try:
-                runner.submit_manual(record.run_id, output, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], review_elapsed_ms=timing[1])
+                runner.submit_manual(record.run_id, output, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], review_elapsed_ms=timing[1], active_effort_completeness=timing[2])
                 st.session_state.pop(f"controlled-review-timer:{record.run_id}:{view.case_id}", None)
                 st.session_state.pop("controlled-evaluation-active-timer-key", None)
                 st.success(f"Locked {action} for assigned case {view.case_id}.")
@@ -284,7 +286,7 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
         replacements = primary.get("approved_replacements", ()) if isinstance(primary, Mapping) else ()
         attempted_digests = {item.get("model_digest") for item in attempts}
         is_dev = record.run_kind == "development_fixture"
-        mock_enabled = os.environ.get("SWE_EVALUATION_MOCK_PROVIDER", "0").lower() in {"1", "true", "yes"}
+        mock_enabled = is_dev and os.environ.get("SWE_EVALUATION_MOCK_PROVIDER", "0").lower() in {"1", "true", "yes"}
         recovery_reason = None
         fail_once = False
         executor = None
@@ -293,7 +295,8 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
             if attempts:
                 choices = [item for item in choices if item.get("digest") not in attempted_digests]
                 reason_values = frozen.get("retry_policy", {}).get("recovery_reasons", ())
-                recovery_reason = st.selectbox("Authorized recovery reason", list(reason_values), key=f"evaluation-recovery-reason-{record.run_id}-{view.case_id}") if reason_values else None
+                selected_reason = st.selectbox("Authorized recovery reason", ["Choose a recovery reason", *reason_values], key=f"evaluation-recovery-reason-{record.run_id}-{view.case_id}") if reason_values else "Choose a recovery reason"
+                recovery_reason = selected_reason if selected_reason != "Choose a recovery reason" else None
             labels = [f"{item['identifier']} · {item['digest']}" for item in choices]
             selected = st.selectbox("Development mock model identity", ["Choose an explicitly authorized model", *labels], key=f"evaluation-mock-model-{record.run_id}-{view.case_id}")
             choice = choices[labels.index(selected)] if selected in labels else None
@@ -301,13 +304,46 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
             if choice:
                 executor = _EvaluationDevelopmentMockExecutor(choice["identifier"], choice["digest"], fail_once=fail_once)
             st.caption("This provider stub is available only for a development_fixture run and tests interface behavior; it is not model evidence.")
+        elif frozen.get("model", {}).get("provider") == "ollama" and (not is_dev or os.environ.get("SWE_ENABLE_DEVELOPMENT_LIVE_PROVIDER", "0").lower() in {"1", "true", "yes"}):
+            endpoint = _ollama_endpoint()
+            if not endpoint_is_local(endpoint):
+                st.error("Live development execution requires the administrator-configured loopback Ollama endpoint.")
+            else:
+                try:
+                    inventory = tuple(item for item in list_managed_models(OllamaClient(base_url=endpoint, timeout_seconds=10)) if item.digest)
+                except Exception as exc:
+                    inventory = ()
+                    st.error(f"Installed local models could not be verified: {exc}")
+                model_config = frozen.get("model", {})
+                choices = [{"identifier": model_config.get("identifier"), "digest": model_config.get("digest")}, *[dict(item) for item in model_config.get("approved_replacements", ())]]
+                attempted_digests = {item.get("model_digest") for item in attempts}
+                if attempts:
+                    choices = [item for item in choices if item.get("digest") not in attempted_digests]
+                    reason_values = frozen.get("retry_policy", {}).get("recovery_reasons", ())
+                    selected_reason = st.selectbox("Authorized recovery reason", ["Choose a recovery reason", *reason_values], key=f"evaluation-recovery-reason-{record.run_id}-{view.case_id}") if reason_values else "Choose a recovery reason"
+                    recovery_reason = selected_reason if selected_reason != "Choose a recovery reason" else None
+                labels = [f"{item['identifier']} · {item['digest']}" for item in choices]
+                selected = st.selectbox("Installed local Ollama model", ["Choose an explicitly configured model", *labels], key=f"evaluation-live-model-{record.run_id}-{view.case_id}")
+                choice = choices[labels.index(selected)] if selected in labels else None
+                installed = next((item for item in inventory if choice and (item.name, item.digest) == (choice["identifier"], choice["digest"])), None)
+                if choice and installed is None:
+                    st.error("The configured model identifier and digest are not both present in the local inventory. No substitute is selected.")
+                if installed is not None:
+                    requested = frozen.get("requested_inference_settings", {})
+                    identity = ModelIdentity("ollama", installed.name, digest=installed.digest, parameter_size=installed.parameter_size, quantization=installed.quantization)
+                    executor = OllamaAgentExecutor(
+                        OllamaProvider(OllamaClient(base_url=endpoint, timeout_seconds=int(requested.get("timeout_seconds", 180)))),
+                        installed.name, model_identity=identity, timeout_seconds=int(requested.get("timeout_seconds", 180)),
+                        context_window=requested.get("context_window"), seed=requested.get("seed"),
+                    )
+                st.caption("Live inference is restricted to the exact model digest recorded for this development fixture; runtime-effective context and seed remain unconfirmed unless the provider reports them.")
         elif not is_dev:
-            st.info("Formal model execution requires an approved frozen model identity and matching installed digest. No formal evaluation run is enabled by this build.")
+            st.info("Formal execution requires the exact model identity and digest in the frozen configuration to be present in the administrator-configured local Ollama inventory. No substitute or mock provider is available.")
         else:
             st.info("For this development run, enable SWE_EVALUATION_MOCK_PROVIDER=1 at local startup to use the isolated mock provider.")
         if executor is not None:
-            label = "Run approved replacement attempt" if attempts else "Run assigned agent attempt"
-            if st.button(label, key=f"evaluation-run-agent-{record.run_id}-{view.case_id}", type="primary", disabled=not actor or (attempts and recovery_reason is None)):
+            label = "Run configured replacement attempt" if attempts else "Run assigned agent attempt"
+            if st.button(label, key=f"evaluation-run-agent-{record.run_id}-{view.case_id}", type="primary", disabled=bool(not actor or (bool(attempts) and recovery_reason is None))):
                 try:
                     _pause_controlled_evaluation_timer(st)
                     runner.run_agent_attempt(record.run_id, executor, actor=actor, current_configuration_sha256=config_hash, recovery_reason=recovery_reason)
@@ -323,7 +359,7 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
             reason = st.text_input("Technical-failure closure reason", key=f"evaluation-tech-reason-{record.run_id}-{view.case_id}")
             if timing and st.button("Close invoice as technical failure", key=f"evaluation-close-tech-{record.run_id}-{view.case_id}", disabled=not (actor and reason.strip())):
                 try:
-                    runner.close_technical_failure(record.run_id, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], elapsed_ms=timing[1], reason=reason)
+                    runner.close_technical_failure(record.run_id, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], elapsed_ms=timing[1], reason=reason, active_effort_completeness=timing[2])
                     st.session_state.pop(f"controlled-review-timer:{record.run_id}:{view.case_id}", None)
                     st.session_state.pop("controlled-evaluation-active-timer-key", None)
                     st.rerun()
@@ -343,7 +379,7 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
     reviewed, action = _output_editor(st, view.invoice, "agent-assisted", initial=view.provisional_output, key_prefix=f"evaluation-{record.run_id}-{view.case_id}-agent-review")
     if reviewed is not None:
         try:
-            runner.submit_agent_review(record.run_id, reviewed, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], review_elapsed_ms=timing[1])
+            runner.submit_agent_review(record.run_id, reviewed, actor=actor, current_configuration_sha256=config_hash, active_human_effort_ms=timing[0], review_elapsed_ms=timing[1], active_effort_completeness=timing[2])
             st.session_state.pop(f"controlled-review-timer:{record.run_id}:{view.case_id}", None)
             st.session_state.pop("controlled-evaluation-active-timer-key", None)
             st.success(f"Locked human-reviewed {action} for assigned case {view.case_id}.")
@@ -417,6 +453,16 @@ def _model_inventory(st, endpoint: str):
     models = tuple(list_managed_models(OllamaClient(base_url=endpoint, timeout_seconds=30)))
     st.session_state["ollama-model-inventory-cache"] = (endpoint, time.monotonic(), models)
     return models
+
+
+def _practice_agent_executor(provider, model, settings: Mapping[str, Any], assumptions, profile, costing_basis: str) -> OllamaAgentExecutor:
+    """Build Practice inference with the persisted requested runtime options."""
+    return OllamaAgentExecutor(
+        provider, model.model_name, model_identity=model, cost_assumptions=assumptions,
+        cost_profile=profile, timeout_seconds=int(settings.get("ollama_timeout_seconds", 180)),
+        inference_cost_basis=costing_basis, context_window=settings.get("ollama_context_window"),
+        seed=settings.get("ollama_seed"),
+    )
 
 
 def _model_mutation_block(st, endpoint: str, readiness=None, *, inventory_available: bool = True) -> str | None:
@@ -1632,7 +1678,7 @@ def _agent_case(st, invoice, mode: str = "practice") -> None:
                 with st.spinner(f"Running {model.model_name} · waiting for one Ollama response…"):
                     costing_basis = settings.get("inference_cost_basis", "unknown")
                     with ollama_operations.inference(base_url):
-                        result = AgentAssistedWorkflow(OllamaAgentExecutor(provider, model.model_name, model_identity=model, cost_assumptions=assumptions, cost_profile=profile, timeout_seconds=timeout_seconds, inference_cost_basis=costing_basis)).process(invoice, timestamp_utc=now_utc(), human_effort_ms=Decimal("0"))
+                        result = AgentAssistedWorkflow(_practice_agent_executor(provider, model, settings, assumptions, profile, costing_basis)).process(invoice, timestamp_utc=now_utc(), human_effort_ms=Decimal("0"))
                         provider_result_available = True
             finally:
                 st.session_state[active_key] = False
@@ -2595,7 +2641,7 @@ def _overview(st, workspaces: list[str]) -> None:
         st.markdown("- [Beyond the 40-Hour Workweek](https://www.linkedin.com/pulse/beyond-40-hour-workweek-bryan-hill-as0ie/)\n- [Trust Infrastructure](https://www.linkedin.com/pulse/trust-infrastructure-preserving-operational-legitimacy-bryan-hill-mpize/)\n- [Behavioral Integrity](https://www.linkedin.com/pulse/behavioral-integrity-governing-agents-learn-bryan-hill-yiaze/)\n- [From AI Capability to Organizational Practice](https://www.linkedin.com/pulse/from-ai-capability-organizational-practice-bryan-hill-nlpoe/)\n- [We're Preparing AI to Defend Us. Who's Preparing the People Supervising It?](https://www.linkedin.com/pulse/were-preparing-ai-defend-us-whos-people-supervising-bryan-hill-frnle/)")
 
 
-def _render_frozen_configuration_review(st, record) -> None:
+def _render_frozen_configuration_review(st, record, coordinator: EvaluationCoordinator) -> None:
     st.markdown("#### Proposed frozen configuration")
     dependency_path = Path(__file__).resolve().parent / "requirements-lock.txt"
     try:
@@ -2663,8 +2709,15 @@ def _render_frozen_configuration_review(st, record) -> None:
         with st.expander("Inspect complete proposed configuration", expanded=True):
             st.json(draft)
         st.caption("The candidate digest binds this draft. Runtime-confirmed context/seed settings remain marked unavailable. A clean committed tree and all researcher approvals are still required by the coordinator.")
-        st.button("Authorize formal configuration freeze", key=f"evaluation-freeze-disabled-{record.run_id}", disabled=True, help="Formal freezing is not authorized in Handoff 3A-R2.")
-        st.info("Formal freeze is intentionally disabled for this handoff. The draft can be reviewed and exported as a non-frozen configuration record.")
+        expected = f"FREEZE {record.run_id}"
+        actor = st.text_input("Researcher identity for formal freeze", key=f"evaluation-freeze-actor-{record.run_id}")
+        confirmation = st.text_input(f"Type {expected} to freeze the approved configuration", key=f"evaluation-freeze-confirm-{record.run_id}")
+        if st.button("Authorize formal configuration freeze", key=f"evaluation-freeze-{record.run_id}", disabled=not (actor.strip() and confirmation == expected)):
+            try:
+                coordinator.transition(record.run_id, "freeze", configuration=draft, actor=actor, explicit_confirmation=confirmation)
+                st.rerun()
+            except (OSError, ValueError, LifecycleError) as exc:
+                st.error(f"Formal freeze was blocked: {exc}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         st.error(f"Configuration candidate could not be assembled: {exc}")
 
@@ -2714,6 +2767,40 @@ def _render_evaluation_workspace(st) -> None:
                         st.rerun()
                     except (OSError, ValueError, LifecycleError) as exc:
                         st.error(f"Development rehearsal could not start: {exc}")
+                if os.environ.get("SWE_ENABLE_DEVELOPMENT_LIVE_PROVIDER", "0").lower() in {"1", "true", "yes"}:
+                    with st.expander("Live Ollama development check", expanded=False):
+                        st.caption("Development fixtures only. This path uses already installed local models and never downloads or substitutes a model.")
+                        endpoint = _ollama_endpoint()
+                        if not endpoint_is_local(endpoint):
+                            st.error("Live development checks require a local Ollama endpoint.")
+                        else:
+                            try:
+                                inventory = tuple(item for item in list_managed_models(OllamaClient(base_url=endpoint, timeout_seconds=10)) if item.digest)
+                            except Exception as exc:
+                                inventory = ()
+                                st.info(f"Installed local Ollama models are unavailable: {exc}")
+                            if inventory:
+                                labels = [f"{item.name} · {item.digest}" for item in inventory]
+                                primary_label = st.selectbox("Development model", ["Choose an installed model", *labels], key="evaluation-live-primary")
+                                replacements_selected = st.multiselect("Explicitly approved development replacements", labels, key="evaluation-live-replacements")
+                                live_timeout = st.number_input("Development request timeout (seconds)", min_value=1, max_value=600, value=180, step=1, key="evaluation-live-timeout")
+                                live_context_enabled = st.checkbox("Set development context window", value=False, key="evaluation-live-context-enabled")
+                                live_context = st.number_input("Development context window (tokens)", min_value=1, max_value=1048576, value=8192, step=256, disabled=not live_context_enabled, key="evaluation-live-context")
+                                live_seed_enabled = st.checkbox("Set development inference seed", value=False, key="evaluation-live-seed-enabled")
+                                live_seed = st.number_input("Development inference seed", min_value=0, max_value=2147483647, value=0, step=1, disabled=not live_seed_enabled, key="evaluation-live-seed")
+                                if st.button("Start live-model development rehearsal", key="evaluation-start-live-development", disabled=primary_label == "Choose an installed model"):
+                                    try:
+                                        primary_info = inventory[labels.index(primary_label)]
+                                        primary_identity = ModelIdentity("ollama", primary_info.name, digest=primary_info.digest, parameter_size=primary_info.parameter_size, quantization=primary_info.quantization)
+                                        replacement_identities = tuple(ModelIdentity("ollama", item.name, digest=item.digest, parameter_size=item.parameter_size, quantization=item.quantization) for label in replacements_selected for item in inventory if label == f"{item.name} · {item.digest}")
+                                        run_settings = {"temperature": 0, "num_predict": 1600, "timeout_seconds": int(live_timeout), "context_window": int(live_context) if live_context_enabled else None, "seed": int(live_seed) if live_seed_enabled else None}
+                                        version = "development-fixture-protocol-sha256:" + hashlib.sha256((Path(__file__).resolve().parent / "docs" / "experiment-protocol.md").read_bytes()).hexdigest()
+                                        record = start_development_rehearsal(coordinator, protocol_version=version, actor="development fixture automation", model_identity=primary_identity, replacement_identities=replacement_identities, requested_settings=run_settings)
+                                        st.session_state["evaluation-selected-run"] = record.run_id
+                                        st.success("Isolated live-provider development rehearsal started. This is not a formal run or model approval.")
+                                        st.rerun()
+                                    except (OSError, ValueError, LifecycleError) as exc:
+                                        st.error(f"Live development rehearsal could not start: {exc}")
         return
 
     selected_run = st.selectbox(
@@ -2812,14 +2899,28 @@ def _render_evaluation_workspace(st) -> None:
             hide_index=True,
         )
         if record.stage == LifecycleStage.READY.value:
-            _render_frozen_configuration_review(st, record)
+            _render_frozen_configuration_review(st, record, coordinator)
     if record.frozen_configuration:
         with st.expander("Frozen configuration and evidence", expanded=False):
             st.json(record.frozen_configuration)
     if record.stage == LifecycleStage.READY.value:
-        st.info("Readiness decisions are complete. A freeze still requires an observed model/runtime configuration and a separately typed researcher confirmation. This build has no formal recipe set, so formal generation remains blocked.")
+        st.info("Formal freeze is available only after all researcher decisions, lock verification, observed model identity, and configuration prerequisites pass. No decisions are approved by the development fixture path.")
     elif record.stage == LifecycleStage.FROZEN.value:
-        st.warning("Generation is blocked: no formal authored recipe set is present. No population, seed, or answer key has been created.")
+        st.markdown("#### Authorized recipe generation")
+        st.warning("Only load an independently authored and approved recipe file from protected researcher custody. This control has not been used during Handoff 3B.")
+        recipe_path = st.text_input("Researcher-supplied recipe file path", value=os.environ.get("SWE_EVALUATION_RECIPE_FILE", ""), key=f"evaluation-recipe-path-{record.run_id}")
+        actor = st.text_input("Researcher identity for population generation", key=f"evaluation-generation-actor-{record.run_id}")
+        expected = f"GENERATE POPULATION {record.run_id}"
+        confirmation = st.text_input(f"Type {expected} to generate the authorized population", key=f"evaluation-generation-confirm-{record.run_id}")
+        if st.button("Generate and seal formal population", key=f"evaluation-generate-{record.run_id}", disabled=not (recipe_path.strip() and actor.strip() and confirmation == expected)):
+            try:
+                recipes = load_authored_recipe_file(recipe_path)
+                population = generate_authorized_population(recipes, lifecycle=record, actor=actor)
+                coordinator.transition(record.run_id, "seal_population", population=population, actor=actor)
+                st.success("The authorized population was sealed in protected storage. Its seed and reference answers were not displayed.")
+                st.rerun()
+            except (OSError, ValueError, LifecycleError) as exc:
+                st.error(f"Population generation was blocked: {exc}")
     elif record.stage == LifecycleStage.SEALED.value:
         st.markdown("#### Commitment registration")
         st.warning("Register only after the researcher has completed the separately authorized publication procedure. This application does not publish commitments.")
@@ -2828,9 +2929,7 @@ def _render_evaluation_workspace(st) -> None:
         actor = st.text_input("Researcher identity", key=f"evaluation-commit-actor-{record.run_id}")
         expected_phrase = f"REGISTER COMMITMENT {record.run_id}"
         confirmation = st.text_input(f"Type {expected_phrase}", key=f"evaluation-commit-confirm-{record.run_id}")
-        if not development_ui_run:
-            st.error("Formal commitment registration is not authorized in this implementation handoff.")
-        if st.button("Register published commitment", key=f"evaluation-register-commitment-{record.run_id}", disabled=not (development_ui_run and published and locator and actor and confirmation == expected_phrase)):
+        if st.button("Register independently published commitment", key=f"evaluation-register-commitment-{record.run_id}", disabled=not (published and locator and actor and confirmation == expected_phrase)):
             try:
                 coordinator.transition(record.run_id, "register_commitment", published_sha256=published, publication_locator=locator, actor=actor)
                 st.rerun()
@@ -2842,9 +2941,7 @@ def _render_evaluation_workspace(st) -> None:
         actor = st.text_input("Researcher identity", key=f"evaluation-start-actor-{record.run_id}")
         expected_phrase = f"START EVALUATION {record.run_id} {str(record.frozen_configuration_sha256)[:12]}"
         confirmation = st.text_input(f"Type {expected_phrase}", key=f"evaluation-start-confirm-{record.run_id}")
-        if not development_ui_run:
-            st.error("Formal controlled execution remains unauthorized. The GUI only advances development_fixture runs in this build.")
-        if st.button("Begin controlled execution", key=f"evaluation-start-execution-{record.run_id}", disabled=not (development_ui_run and actor and confirmation == expected_phrase)):
+        if st.button("Begin controlled execution", key=f"evaluation-start-execution-{record.run_id}", disabled=not (actor and confirmation == expected_phrase)):
             try:
                 coordinator.transition(record.run_id, "start_execution", actor=actor, explicit_confirmation=confirmation, current_configuration_sha256=record.frozen_configuration_sha256)
                 st.rerun()
@@ -2858,9 +2955,7 @@ def _render_evaluation_workspace(st) -> None:
         locator = st.text_input("Release authorization evidence locator", key=f"evaluation-release-evidence-{record.run_id}")
         expected_phrase = f"RELEASE REFERENCES {record.run_id}"
         confirmation = st.text_input(f"Type {expected_phrase}", key=f"evaluation-release-confirm-{record.run_id}")
-        if not development_ui_run:
-            st.error("Formal reference release remains unauthorized in this implementation handoff.")
-        if st.button("Authorize reference release", key=f"evaluation-release-{record.run_id}", disabled=not (development_ui_run and actor and locator and confirmation == expected_phrase)):
+        if st.button("Authorize reference release", key=f"evaluation-release-{record.run_id}", disabled=not (actor and locator and confirmation == expected_phrase)):
             try:
                 coordinator.transition(record.run_id, "authorize_reference_release", actor=actor, explicit_confirmation=confirmation, evidence_locator=locator)
                 st.rerun()
@@ -2869,7 +2964,7 @@ def _render_evaluation_workspace(st) -> None:
     elif record.stage == LifecycleStage.RELEASED.value:
         st.warning("Reference answers are released for verification. Scoring remains blocked until the registered commitment matches.")
         actor = st.text_input("Researcher identity for verification", key=f"evaluation-verify-actor-{record.run_id}")
-        if st.button("Verify registered commitment", key=f"evaluation-verify-{record.run_id}", disabled=not (development_ui_run and actor)):
+        if st.button("Verify registered commitment", key=f"evaluation-verify-{record.run_id}", disabled=not actor):
             try:
                 coordinator.transition(record.run_id, "verify_released_references", actor=actor)
                 st.rerun()
@@ -2878,7 +2973,7 @@ def _render_evaluation_workspace(st) -> None:
     elif record.stage == LifecycleStage.VERIFIED.value:
         st.success("Commitment verification passed. Scoring can now be explicitly authorized.")
         actor = st.text_input("Researcher identity for scoring", key=f"evaluation-score-actor-{record.run_id}")
-        if st.button("Score locked cases and build reproducibility export", key=f"evaluation-score-{record.run_id}", disabled=not (development_ui_run and actor)):
+        if st.button("Score locked cases and build reproducibility export", key=f"evaluation-score-{record.run_id}", disabled=not actor):
             try:
                 coordinator.transition(record.run_id, "score_locked_cases", actor=actor)
                 st.rerun()
@@ -2941,6 +3036,10 @@ def main() -> None:
             st.markdown("#### Ollama runtime and recovery")
             st.caption("The Ollama endpoint is administrator-configured in SWE_OLLAMA_BASE_URL.")
             timeout_seconds = st.number_input("Request timeout (seconds)", min_value=1, max_value=600, value=int(settings.get("ollama_timeout_seconds", 180)), step=1)
+            context_window_enabled = st.checkbox("Set context window", value=settings.get("ollama_context_window") is not None)
+            context_window_value = st.number_input("Context window (tokens)", min_value=1, max_value=1048576, value=int(settings.get("ollama_context_window") or 8192), step=256, disabled=not context_window_enabled)
+            seed_enabled = st.checkbox("Set inference seed", value=settings.get("ollama_seed") is not None)
+            seed_value = st.number_input("Inference seed", min_value=0, max_value=2147483647, value=int(settings.get("ollama_seed") if settings.get("ollama_seed") is not None else 0), step=1, disabled=not seed_enabled)
             recovery_attempts = st.number_input("Reviewer-authorized recovery attempts per failed case", min_value=0, max_value=3, value=int(settings.get("practice_recovery_attempts", 1)), step=1)
             st.markdown("#### Optional illustrative token prices")
             custom_model = st.text_input("Exact Ollama model name", value=settings.get("custom_pricing_model", ""))
@@ -2948,7 +3047,7 @@ def main() -> None:
             custom_output = st.text_input("Output price ($/1M tokens)", value=settings.get("custom_pricing_output", ""))
             notes = st.text_area("Assumption notes", value=settings.get("notes", ""))
             st.caption("Changes apply to a newly started session. Existing session assumptions remain authoritative.")
-        st.session_state["research_settings"] = {"hourly_labor_rate": str(hourly), "compute_cost_per_second": str(compute) if compute_mode == "Configured" else None, "compute_cost_status": compute_mode.lower(), "inference_cost_basis": basis_values[basis], "currency": currency, "notes": notes, "custom_pricing_model": custom_model, "custom_pricing_input": custom_input, "custom_pricing_output": custom_output, "ollama_timeout_seconds": int(timeout_seconds), "practice_recovery_attempts": int(recovery_attempts)}
+        st.session_state["research_settings"] = {"hourly_labor_rate": str(hourly), "compute_cost_per_second": str(compute) if compute_mode == "Configured" else None, "compute_cost_status": compute_mode.lower(), "inference_cost_basis": basis_values[basis], "currency": currency, "notes": notes, "custom_pricing_model": custom_model, "custom_pricing_input": custom_input, "custom_pricing_output": custom_output, "ollama_timeout_seconds": int(timeout_seconds), "ollama_context_window": int(context_window_value) if context_window_enabled else None, "ollama_seed": int(seed_value) if seed_enabled else None, "practice_recovery_attempts": int(recovery_attempts)}
         execution_active = any(str(key).startswith("execution-active-") and value for key, value in st.session_state.items())
         if st.sidebar.button("Start a new practice session", disabled=execution_active, type="primary"):
             if _start_new_practice_session(st):
