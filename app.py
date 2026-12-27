@@ -2829,8 +2829,6 @@ def _render_evaluation_workspace(st) -> None:
         st.info(f"Active assignment: {record.active_case['block_id']} · {record.active_case['workflow_id']} · {record.active_case['case_id']} · {record.active_case['status']}")
     if record.commitment_metadata and record.stage in {
         LifecycleStage.SEALED.value, LifecycleStage.COMMITTED.value, LifecycleStage.EXECUTING.value,
-        LifecycleStage.LOCKED.value, LifecycleStage.RELEASED.value, LifecycleStage.VERIFIED.value,
-        LifecycleStage.SCORED.value,
     }:
         commitment = store.pre_execution_commitment_export(record.run_id)
         st.download_button(

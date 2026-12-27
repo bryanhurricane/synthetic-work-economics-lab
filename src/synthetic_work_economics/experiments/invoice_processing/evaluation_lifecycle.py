@@ -776,19 +776,27 @@ class EvaluationStore:
         payload = canonical_json_bytes(dict(value)) + b"\n"
         fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "wb") as handle:
+            if os.name == "posix" and hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            handle = os.fdopen(fd, "wb")
+            fd = None
+            with handle:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, path)
-            try:
-                path.chmod(0o600)
-            except OSError:
-                pass
+            if os.name == "posix":
+                try:
+                    path.chmod(0o600)
+                except OSError:
+                    pass
         finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            try:
+                if fd is not None:
+                    os.close(fd)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
 
 
 class EvaluationCoordinator:

@@ -24,6 +24,8 @@ The default session location is `~/.synthetic-work-economics-lab/workbench`, out
 
 Completed decisions are locked. Deletion is restricted to eligible incomplete practice sessions and uses the application's protected deletion path. Do not remove records manually while the workbench is running.
 
+Evaluation lifecycle writes use a same-directory temporary file, flush and synchronize it, then atomically replace the record. POSIX systems apply mode `0600`. On Windows, the application relies on the temporary file's inherited access-control list; it does not claim this is equivalent to POSIX owner-only permissions. Keep the evaluation directory under a Windows account and parent directory whose ACLs restrict access to authorized users.
+
 ## Ollama setup
 
 Ollama is optional for Overview, Calculator, Demonstration, and Manual Practice. Agent-assisted Practice uses the endpoint configured by `SWE_OLLAMA_BASE_URL`, defaulting to `http://localhost:11434`.

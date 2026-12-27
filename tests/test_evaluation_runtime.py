@@ -81,7 +81,7 @@ class _MockExecutor:
         return AgentExecution(self.output, record, self.cost)
 
 
-def _open_development_run(tmp_path):
+def _open_development_run(tmp_path, *, stop_after=LifecycleStage.EXECUTING.value):
     store = EvaluationStore(tmp_path / "isolated-evaluation")
     coordinator = EvaluationCoordinator(store)
     record = coordinator.create_preparation("development-fixture-protocol", development_fixture=True)
@@ -117,16 +117,134 @@ def _open_development_run(tmp_path):
     )
     assert population.artifact_class == "development_fixture"
     record, _ = coordinator.transition(record.run_id, "seal_population", population=population, actor="development test researcher")
+    if stop_after == LifecycleStage.SEALED.value:
+        return store, coordinator, record, config_hash, population
     record, _ = coordinator.transition(
         record.run_id, "register_commitment", published_sha256=population.commitment.reference_sha256,
         publication_locator="development fixture only; no publication", actor="development test researcher",
     )
+    if stop_after == LifecycleStage.COMMITTED.value:
+        return store, coordinator, record, config_hash, population
     record, _ = coordinator.transition(
         record.run_id, "start_execution", actor="development test researcher",
         explicit_confirmation=f"START EVALUATION {record.run_id} {config_hash[:12]}",
         current_configuration_sha256=config_hash,
     )
+    if stop_after != LifecycleStage.EXECUTING.value:
+        raise AssertionError(f"unsupported development fixture stop stage: {stop_after}")
     return store, coordinator, record, config_hash, population
+
+
+def test_evaluation_workspace_renders_every_commitment_and_post_lock_stage(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("SWE_EVALUATION_DIR", str(tmp_path / "isolated-evaluation"))
+    monkeypatch.setenv("SWE_WORKBENCH_DIR", str(tmp_path / "isolated-workbench"))
+    monkeypatch.delenv("SWE_PUBLIC_MODE", raising=False)
+    monkeypatch.delenv("SWE_DEMONSTRATION_ONLY", raising=False)
+    store, coordinator, record, config_hash, population = _open_development_run(
+        tmp_path, stop_after=LifecycleStage.SEALED.value,
+    )
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+
+    def render_evaluation():
+        rendered = AppTest.from_file(str(app_path), default_timeout=30).run()
+        rendered.radio(key="workspace-mode").set_value("Evaluation (locked)").run()
+        assert not list(rendered.exception), [item.value for item in rendered.exception]
+        return rendered
+
+    def download_labels(rendered):
+        return {item.label for item in rendered.get("download_button")}
+
+    def download_keys(rendered):
+        return {item.key for item in rendered.get("download_button")}
+
+    def action_keys(rendered):
+        return {item.key for item in rendered.button}
+
+    rendered = render_evaluation()
+    assert "Download pre-execution commitment metadata" in download_labels(rendered)
+    assert f"evaluation-commitment-export-{record.run_id}" in download_keys(rendered)
+
+    record, _ = coordinator.transition(
+        record.run_id, "register_commitment", published_sha256=population.commitment.reference_sha256,
+        publication_locator="development fixture only; no publication", actor="development test researcher",
+    )
+    rendered = render_evaluation()
+    assert "Download pre-execution commitment metadata" in download_labels(rendered)
+    assert f"evaluation-start-execution-{record.run_id}" in action_keys(rendered)
+
+    record, _ = coordinator.transition(
+        record.run_id, "start_execution", actor="development test researcher",
+        explicit_confirmation=f"START EVALUATION {record.run_id} {config_hash[:12]}",
+        current_configuration_sha256=config_hash,
+    )
+    rendered = render_evaluation()
+    assert "Download pre-execution commitment metadata" in download_labels(rendered)
+    assert any(item.label == "Begin next assigned invoice" for item in rendered.button)
+
+    runner = ControlledWorkflowRunner(coordinator)
+    for assignment in sorted(record.assignments, key=lambda item: (item["block_id"], item["presentation_position"])):
+        view = runner.assigned_case(record.run_id)
+        assert (view.case_id, view.workflow_id, view.block_id, view.presentation_position) == (
+            assignment["case_id"], assignment["workflow_id"], assignment["block_id"], assignment["presentation_position"],
+        )
+        reference = population.references[view.case_id]
+        expected = _fixture_output(view.invoice, reference, view.workflow_id)
+        if view.workflow_id == "manual":
+            runner.submit_manual(
+                record.run_id, expected, actor="synthetic manual reviewer",
+                current_configuration_sha256=config_hash, active_human_effort_ms=Decimal("1"),
+                review_elapsed_ms=Decimal("1"),
+            )
+        else:
+            candidate = runner.run_agent_attempt(
+                record.run_id, _MockExecutor("mock-primary", "mock-digest-primary", expected),
+                actor="synthetic mock reviewer", current_configuration_sha256=config_hash,
+            )
+            assert candidate.provisional_output is not None
+            runner.submit_agent_review(
+                record.run_id, expected, actor="synthetic human reviewer",
+                current_configuration_sha256=config_hash, active_human_effort_ms=Decimal("1"),
+                review_elapsed_ms=Decimal("1"),
+            )
+
+    record = store.load(record.run_id)
+    assert len(record.assignments) == 24
+    assert len(record.terminal_cases) == 24
+    assert sum(item["workflow_id"] == "manual" for item in record.assignments) == 12
+    assert sum(item["workflow_id"] == "agent-assisted" for item in record.assignments) == 12
+    assert sum(len(item["evidence"].get("execution_attempts", ())) for item in record.terminal_cases.values()) == 12
+
+    record, _ = coordinator.transition(
+        record.run_id, "lock_execution", actor="development test researcher",
+        explicit_confirmation=f"LOCK RESULTS {record.run_id}",
+    )
+    rendered = render_evaluation()
+    assert f"evaluation-release-{record.run_id}" in action_keys(rendered)
+    assert "Download pre-execution commitment metadata" not in download_labels(rendered)
+
+    record, _ = coordinator.transition(
+        record.run_id, "authorize_reference_release", actor="development test researcher",
+        explicit_confirmation=f"RELEASE REFERENCES {record.run_id}", evidence_locator="development fixture only",
+    )
+    rendered = render_evaluation()
+    assert f"evaluation-verify-{record.run_id}" in action_keys(rendered)
+    assert "Download pre-execution commitment metadata" not in download_labels(rendered)
+
+    record, verification = coordinator.transition(
+        record.run_id, "verify_released_references", actor="development test researcher",
+    )
+    assert verification["status"] == "verified"
+    rendered = render_evaluation()
+    assert f"evaluation-score-{record.run_id}" in action_keys(rendered)
+    assert "Download pre-execution commitment metadata" not in download_labels(rendered)
+
+    record, _ = coordinator.transition(record.run_id, "score_locked_cases", actor="development test researcher")
+    rendered = render_evaluation()
+    assert "Download scored reproducibility package" in download_labels(rendered)
+    assert "Download pre-execution commitment metadata" not in download_labels(rendered)
+    assert not list(rendered.exception)
 
 
 def test_24_case_development_rehearsal_through_workflows_scoring_and_economics(tmp_path):
@@ -393,13 +511,25 @@ def test_live_development_executor_binds_exact_model_and_optional_zero_seed(tmp_
 
 
 def test_configuration_collector_records_unknown_runtime_and_observed_dirty_tree(monkeypatch):
+    dependency_fixture = {
+        "verified": True,
+        "lock_sha256": "fixture-lock-sha256",
+        "locked_packages": {"fixture-package": "1.0"},
+        "mismatches": {},
+        "platform": "fixture-platform",
+        "machine": "fixture-machine",
+    }
+    monkeypatch.setattr(
+        "synthetic_work_economics.experiments.invoice_processing.evaluation_configuration.verify_dependency_lock",
+        lambda _path: dict(dependency_fixture),
+    )
     monkeypatch.setattr(
         "synthetic_work_economics.experiments.invoice_processing.evaluation_configuration.application_revision_metadata",
         lambda _root: {"commit": "a" * 40, "working_tree_status": "dirty", "source": "test fixture"},
     )
     identity = ModelIdentity("mock", "fixture-model", digest="fixture-digest", parameter_size="fixture", quantization="fixture")
-    snapshot = collect_frozen_configuration(
-        ".", model_identity=identity, runtime_name="mock-runtime", runtime_version=None,
+    arguments = dict(
+        repository_root=".", model_identity=identity, runtime_name="mock-runtime", runtime_version=None,
         requested_inference_settings={"temperature": 0, "num_predict": 1600, "timeout_seconds": 30, "context_window": None, "seed": 0},
         runtime_confirmed_settings={"status": "unavailable", "settings": None, "reason": "mock runtime provides no confirmation"},
         retry_policy={"max_attempts": 1, "max_retries": 0},
@@ -409,16 +539,30 @@ def test_configuration_collector_records_unknown_runtime_and_observed_dirty_tree
         human_effort_boundaries={"status": "pending_researcher_approval"},
         economic_assumptions={"status": "pending_researcher_approval"},
     )
+    snapshot = collect_frozen_configuration(**arguments)
     assert snapshot["requested_inference_settings"]["seed"] == 0
     assert snapshot["runtime_confirmed_settings"]["status"] == "unavailable"
     assert snapshot["runtime"]["version_status"] == "unavailable"
     assert snapshot["repository"]["working_tree_clean"] is False
     assert snapshot["matching"]["status"] == "pending_researcher_approval"
+    monkeypatch.setattr(
+        "synthetic_work_economics.experiments.invoice_processing.evaluation_configuration.verify_dependency_lock",
+        lambda _path: {**dependency_fixture, "verified": False, "mismatches": {"fixture-package": {"locked": "1.0", "installed": "0.9"}}},
+    )
+    with pytest.raises(ValueError, match="active environment does not match requirements-lock.txt"):
+        collect_frozen_configuration(**arguments)
 
 
-def test_dependency_lock_exact_versions_verify_and_detect_drift(tmp_path):
+def test_dependency_lock_exact_versions_verify_and_detect_drift(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import synthetic_work_economics.experiments.invoice_processing.dependency_lock as dependency_lock
+
     lock = tmp_path / "requirements-lock.txt"
     lock.write_text("pytest==9.2.0\n", encoding="utf-8")
+    monkeypatch.setattr(
+        dependency_lock.importlib.metadata, "distributions",
+        lambda: [SimpleNamespace(metadata={"Name": "pytest"}, version="9.2.0")],
+    )
     observed = verify_dependency_lock(lock)
     assert observed["verified"] is True
     lock.write_text("pytest==0.0.1\n", encoding="utf-8")

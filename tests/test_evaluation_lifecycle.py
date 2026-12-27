@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import stat
+
 import pytest
 
 from test_evaluation_generation import _development_recipes
@@ -133,3 +137,104 @@ def test_development_lifecycle_gates_storage_reviewer_access_and_release(tmp_pat
     assert all(not item["scored"] for item in scored["case_scores"].values())
     store.save(lifecycle)
     assert store.load(lifecycle.run_id).stage == LifecycleStage.SCORED.value
+
+
+def test_atomic_write_succeeds_without_fchmod_and_keeps_posix_file_private(tmp_path, monkeypatch):
+    import synthetic_work_economics.experiments.invoice_processing.evaluation_lifecycle as lifecycle_module
+
+    monkeypatch.delattr(lifecycle_module.os, "fchmod", raising=False)
+    real_fdopen = lifecycle_module.os.fdopen
+    handles = []
+
+    def tracked_fdopen(fd: int, mode: str):
+        handle = real_fdopen(fd, mode)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(lifecycle_module.os, "fdopen", tracked_fdopen)
+    target = tmp_path / "lifecycle.json"
+    lifecycle_module.EvaluationStore._atomic_write(target, {"stage": "fixture"})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"stage": "fixture"}
+    assert len(handles) == 1 and handles[0].closed
+    assert list(tmp_path.iterdir()) == [target]
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_atomic_write_closes_untransferred_descriptor_after_permission_failure(tmp_path, monkeypatch):
+    import synthetic_work_economics.experiments.invoice_processing.evaluation_lifecycle as lifecycle_module
+
+    if os.name != "posix" or not hasattr(lifecycle_module.os, "fchmod"):
+        pytest.skip("fchmod failure path exists only on POSIX")
+    real_close = lifecycle_module.os.close
+    closed: list[int] = []
+
+    def tracked_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    def fail_fchmod(_fd: int, _mode: int) -> None:
+        raise OSError("simulated permission setup failure")
+
+    monkeypatch.setattr(lifecycle_module.os, "close", tracked_close)
+    monkeypatch.setattr(lifecycle_module.os, "fchmod", fail_fchmod)
+    target = tmp_path / "lifecycle.json"
+
+    with pytest.raises(OSError, match="simulated permission setup failure"):
+        lifecycle_module.EvaluationStore._atomic_write(target, {"stage": "fixture"})
+
+    assert len(closed) == 1
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_atomic_write_closes_descriptor_when_file_wrapper_creation_fails(tmp_path, monkeypatch):
+    import synthetic_work_economics.experiments.invoice_processing.evaluation_lifecycle as lifecycle_module
+
+    real_close = lifecycle_module.os.close
+    closed: list[int] = []
+
+    def tracked_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    def fail_fdopen(_fd: int, _mode: str):
+        raise OSError("simulated file-wrapper creation failure")
+
+    monkeypatch.setattr(lifecycle_module.os, "close", tracked_close)
+    monkeypatch.setattr(lifecycle_module.os, "fdopen", fail_fdopen)
+    target = tmp_path / "lifecycle.json"
+
+    with pytest.raises(OSError, match="simulated file-wrapper creation failure"):
+        lifecycle_module.EvaluationStore._atomic_write(target, {"stage": "fixture"})
+
+    assert len(closed) == 1
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_atomic_write_closes_transferred_file_handle_when_sync_fails(tmp_path, monkeypatch):
+    import synthetic_work_economics.experiments.invoice_processing.evaluation_lifecycle as lifecycle_module
+
+    real_fdopen = lifecycle_module.os.fdopen
+    handles = []
+
+    def tracked_fdopen(fd: int, mode: str):
+        handle = real_fdopen(fd, mode)
+        handles.append(handle)
+        return handle
+
+    def fail_fsync(_fd: int) -> None:
+        raise OSError("simulated synchronization failure")
+
+    monkeypatch.setattr(lifecycle_module.os, "fdopen", tracked_fdopen)
+    monkeypatch.setattr(lifecycle_module.os, "fsync", fail_fsync)
+    target = tmp_path / "lifecycle.json"
+
+    with pytest.raises(OSError, match="simulated synchronization failure"):
+        lifecycle_module.EvaluationStore._atomic_write(target, {"stage": "fixture"})
+
+    assert len(handles) == 1 and handles[0].closed
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
