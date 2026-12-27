@@ -428,7 +428,7 @@ def test_app_test_production_route_runs_timeout_recovery_and_final_disposition(t
     rendered = AppTest.from_file(str(app_path), default_timeout=30).run()
     rendered.radio(key="workspace-mode").set_value("Evaluation (locked)").run()
     case_id = store.load(record.run_id)._next_assignment()["case_id"]
-    actor_key = f"evaluation-reviewer-{record.run_id}"
+    actor_key = "evaluation-reviewer-identity"
     begin_case_key = f"evaluation-begin-case-{record.run_id}-{case_id}"
     rendered.text_input(key=actor_key).set_value("AppTest reviewer").run()
     rendered.button(key=begin_case_key).click().run()

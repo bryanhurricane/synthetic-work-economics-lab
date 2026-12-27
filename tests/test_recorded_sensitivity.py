@@ -24,7 +24,7 @@ from synthetic_work_economics.experiments.invoice_processing import (
     output_from_evaluation,
     reconstruct_session_economics,
 )
-from synthetic_work_economics.economics.workbench import render_recorded_sensitivity
+from synthetic_work_economics.economics.workbench import render_recorded_sensitivity, render_sensitivity_heatmap
 
 
 class _Context:
@@ -250,3 +250,15 @@ def test_reset_returns_controls_to_recorded_baseline_and_delete_clears_session_s
     app._clear_deleted_session_ui_state(_SensitivityUI(state=state), session.session_id)
     assert not any(str(key).startswith((f"sensitivity-results-{session.session_id}-", f"sensitivity-practice-{session.session_id}-")) for key in state)
     assert state["research_settings"] == {"frozen-config-sentinel": "unchanged"}
+
+
+def test_sensitivity_heatmap_keeps_small_nonzero_per_outcome_cost_visible():
+    ui = _SensitivityUI()
+    render_sensitivity_heatmap(
+        ui, key_prefix="format-test", generated_outputs=10,
+        fixed_expenditure=Decimal("0.0004"), baseline_rate=Decimal("1"),
+        baseline_review_expenditure=Decimal("0"),
+    )
+    values = ui.charts[0].to_dict()["data"]["values"]
+    assert any(item["cell"] == "$0.00004" for item in values)
+    assert all(item["cell"] != "$0.0000" for item in values)

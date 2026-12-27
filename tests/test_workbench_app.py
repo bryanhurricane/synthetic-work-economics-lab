@@ -345,7 +345,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
             self.assertNotIn("discrepancy_signals", str(rendered))
             self.assertTrue(any("Next frozen assignment" in item.value for item in rendered.markdown))
             self.assertTrue(any("Begin next assigned invoice" == item.label for item in rendered.button))
-            rendered.text_input(key=f"evaluation-reviewer-{records[0].run_id}").set_value("Development reviewer").run()
+            rendered.text_input(key="evaluation-reviewer-identity").set_value("Development reviewer").run()
             next_button = next(item for item in rendered.button if item.label == "Begin next assigned invoice")
             next_button.click().run()
             self.assertFalse(list(rendered.exception))
@@ -396,8 +396,14 @@ class WorkbenchApplicationTests(unittest.TestCase):
             self.assertFalse(list(rendered.exception))
             persisted = app.EvaluationStore(evaluations).load(records[0].run_id)
             self.assertIn(invoice.case_id, persisted.terminal_cases, [item.value for item in rendered.error])
+            self.assertEqual(rendered.session_state["evaluation-reviewer-identity"], "Development reviewer")
             self.assertEqual(persisted.terminal_cases[invoice.case_id]["terminal_status"], "completed")
             self.assertTrue(persisted.terminal_cases[invoice.case_id]["locked"])
+            following = persisted._next_assignment()
+            self.assertIsNotNone(following)
+            rendered.button(key=f"evaluation-begin-case-{records[0].run_id}-{following['case_id']}").click().run()
+            self.assertFalse(list(rendered.exception))
+            self.assertEqual(rendered.text_input(key="evaluation-reviewer-identity").value, "Development reviewer")
 
     def test_persisted_manual_completion_renders_locked_view_before_timer_or_editor(self):
         from tempfile import TemporaryDirectory
@@ -449,6 +455,32 @@ class WorkbenchApplicationTests(unittest.TestCase):
         self.assertIs(session.completed[invoice.case_id], original)
         self.assertEqual(len(session.completed), 1)
         self.assertEqual(session.completed[invoice.case_id].output["events"], original.output["events"])
+
+    def test_practice_submission_queues_next_case_without_starting_its_timer(self):
+        from synthetic_work_economics.experiments.invoice_processing import ManualWorkflow, evaluate_invoice, output_from_evaluation, new_session
+        invoice = load_practice_invoices()["practice-001"]
+        session = new_session("practice", list(load_practice_invoices()), workflow_id="manual")
+        fake = FakeStreamlit(session_state={"practice_session_nonce": "auto-next", "workflow_sessions": {"practice:auto-next:manual": session}, "active_timer_key": None})
+        output = output_from_evaluation(invoice, "manual", evaluate_invoice(invoice))
+        run = ManualWorkflow().process(invoice, output=output, timestamp_utc="2026-12-27T00:00:00Z")
+        with patch.object(app, "_public_mode", return_value=True):
+            app._record_run(fake, invoice, run, "practice")
+        next_case_id = session.next_case_id
+        self.assertEqual(fake.session_state[f"practice-next-case:{session.session_id}:manual"], next_case_id)
+
+        class RoutingFake(FakeStreamlit):
+            def selectbox(self, label, values, **kwargs):
+                self.labels.append(label)
+                self.selected_case = self.session_state.get(kwargs.get("key"), values[kwargs.get("index", 0)])
+                return self.selected_case
+        routed = RoutingFake(session_state=fake.session_state, radio_values={"workflow-practice-auto-next": "Manual workflow"})
+        with patch.object(app, "_manual_case") as manual_case, patch.object(app, "_pause_timer_for_navigation", return_value=True):
+            app._practice_mode(routed, load_practice_invoices())
+        select_key = "case-practice-auto-next-manual"
+        self.assertEqual(routed.selected_case, next_case_id)
+        self.assertEqual(routed.session_state[select_key], next_case_id)
+        self.assertNotIn(f"timer-practice-auto-next-manual-{next_case_id}", routed.session_state)
+        manual_case.assert_called_once_with(routed, load_practice_invoices()[next_case_id], "practice")
 
     def test_new_practice_session_does_not_reopen_or_overwrite_prior_manual_session(self):
         from synthetic_work_economics.experiments.invoice_processing import DecisionRecord, new_session, now_utc
@@ -837,9 +869,9 @@ class WorkbenchApplicationTests(unittest.TestCase):
         priced = FakeStreamlit()
         app._render_execution_evidence(priced, record)
         rendered = " ".join(str(item) for item in priced.writes)
-        self.assertIn("USD $0.00100000 (0.100000 cents)", rendered)
-        self.assertIn("USD $0.00200000 (0.200000 cents)", rendered)
-        self.assertIn("USD $0.00300000 (0.300000 cents)", rendered)
+        self.assertIn("$0.001 USD", rendered)
+        self.assertIn("$0.002 USD", rendered)
+        self.assertIn("$0.003 USD", rendered)
         self.assertIn("Execution measurements and technical evidence", priced.labels)
         self.assertIn("Native termination reason: Unknown", rendered)
 
@@ -849,7 +881,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
 
         zero = FakeStreamlit()
         app._render_execution_evidence(zero, replace(record, pricing_input_rate_per_million=Decimal("0"), pricing_output_rate_per_million=Decimal("0")))
-        self.assertTrue(any("USD $0.00000000 (0.000000 cents)" in str(item) and "confirmed zero" in str(item) for item in zero.writes))
+        self.assertTrue(any("$0.00 USD" in str(item) and "confirmed zero" in str(item) for item in zero.writes))
 
     def test_native_termination_reason_survives_session_store_and_evidence_export(self):
         import json
@@ -900,7 +932,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
         exported = app.derived_measurement_export(session, app.load_practice_references(), load_practice_invoices())[0]
         self.assertEqual(exported["measurement"]["inference_cost"], "0.003")
         self.assertIsNone(exported["measurement"]["end_to_end_elapsed_ms"])
-        self.assertTrue(any("Modeled generation cost: $0.0030" in str(item) for item in fake.writes))
+        self.assertTrue(any("Modeled generation cost: $0.003" in str(item) for item in fake.writes))
 
     def test_recovery_effort_survives_reruns_and_is_idempotent(self):
         state = {}
@@ -953,8 +985,8 @@ class WorkbenchApplicationTests(unittest.TestCase):
         pending_table = next(args[0] for args in fake.dataframes if args[0] and "Case" in args[0][0] and "State" in args[0][0])
         failed_case = next(row for row in pending_table if row["Case"] == invoice.case_id)
         self.assertEqual(failed_case["State"], "Awaiting Recovery")
-        self.assertEqual(failed_case["Known inference cost"], "$0.230000 known; partial")
-        self.assertEqual(failed_case["Known labor cost"], "$1.000000 known; partial")
+        self.assertEqual(failed_case["Known inference cost"], "$0.23 known; partial")
+        self.assertEqual(failed_case["Known labor cost"], "$1.00 known; partial")
         self.assertTrue(any(args[0] == "Cases attempted" and args[1] == 1 for args, _ in fake.metrics))
         self.assertTrue(any(args[0] == "Completed dispositions" and args[1] == 0 for args, _ in fake.metrics))
 
@@ -977,7 +1009,7 @@ class WorkbenchApplicationTests(unittest.TestCase):
             pending_table = next(args[0] for args in pending.dataframes if args and args[0] and args[0][0].get("Case") == invoice.case_id)
             row = next(item for item in pending_table if item["Case"] == invoice.case_id)
             self.assertEqual(row["Active human effort"], "1 min 0.0 s known; partial")
-            self.assertEqual(row["Known labor cost"], "$1.000000 known; partial")
+            self.assertEqual(row["Known labor cost"], "$1.00 known; partial")
             self.assertEqual(len(pending.downloads), 1)
             pending_export = json.loads(pending.downloads[0][0][1])
             pending_measure = next(item for item in pending_export["derived_measurements"] if item["case_id"] == invoice.case_id)
@@ -1030,8 +1062,8 @@ class WorkbenchApplicationTests(unittest.TestCase):
         self.assertFalse(result.measurement.provider_duration_complete)
         self.assertIsNone(result.measurement.local_compute_alternative)
         joined = " ".join(str(write) for write in fake.writes)
-        self.assertIn("$0.2000 known; partial", joined)
-        self.assertIn("processing-cost subtotal: $0.3333 known; partial", joined)
+        self.assertIn("$0.20 known; partial", joined)
+        self.assertIn("processing-cost subtotal: $0.33 known; partial", joined)
         self.assertIn("Illustrative scenario workflow cost: Unknown", joined)
         case_rows = next(args[0] for args in fake.dataframes if args and args[0] and args[0][0].get("Case") == invoice.case_id)
         self.assertEqual(case_rows[0]["Provider duration completeness"], "Partial / unavailable")

@@ -10,6 +10,7 @@ from .calculator import article_scenario, hypothetical_export
 from .compare import compare_workflows
 from .costs import calculate_duration_cost, calculate_labor_cost
 from .outcomes import cost_per_count
+from .formatting import format_currency
 from .sensitivity import (
     acceptance_review_sensitivity, sweep_accepted_counts, sweep_exception_rate,
     sweep_review_minutes, two_way_acceptance_review_sensitivity,
@@ -83,7 +84,7 @@ def render_sensitivity_heatmap(
         percent = value * Decimal("100")
         return f"{percent:.0f}%" if percent == percent.to_integral_value() else f"{percent:.2f}%"
     rate_labels = [format_rate(value) for value in acceptance_rates]
-    format_review = lambda value: f"${value:.0f}" if value == value.to_integral_value() else f"${value:.2f}"
+    format_review = lambda value: format_currency(value, precision=2)
     review_labels = [format_review(value) for value in review_levels]
     baseline_rate_label = format_rate(baseline_rate)
     selected_rate_default = st.session_state.get(selected_rate_key, baseline_rate_label)
@@ -105,7 +106,7 @@ def render_sensitivity_heatmap(
                 "acceptance": format_rate(point.acceptance_rate),
                 "review": format_review(point.human_review_expenditure),
                 "cost": float(point.cost_per_accepted_outcome) if point.cost_per_accepted_outcome is not None else None,
-                "cell": f"${point.cost_per_accepted_outcome:.4f}" if point.cost_per_accepted_outcome is not None else "Unavailable",
+                "cell": format_currency(point.cost_per_accepted_outcome, precision=4),
                 "outcomes": point.accepted_outcomes,
                 "baseline": point.acceptance_rate == baseline.acceptance_rate and point.human_review_expenditure == baseline.human_review_expenditure,
             })
@@ -131,14 +132,14 @@ def render_sensitivity_heatmap(
     selected_summary[0].metric(rate_axis_label, chosen_rate_label)
     selected_summary[1].metric(selected_review_label, chosen_review_label)
     selected_summary[2].metric(outcome_label, selected.accepted_outcomes)
-    selected_summary[3].metric("Total processing expenditure", f"${selected.total_cost:.2f}")
-    selected_summary[4].metric(selected_cost_label, f"${selected.cost_per_accepted_outcome:.4f}" if selected.cost_per_accepted_outcome is not None else "Unavailable: zero outcomes")
+    selected_summary[3].metric("Total processing expenditure", format_currency(selected.total_cost))
+    selected_summary[4].metric(selected_cost_label, format_currency(selected.cost_per_accepted_outcome, precision=4) if selected.cost_per_accepted_outcome is not None else "Unavailable: zero outcomes")
     baseline_summary = st.columns(5)
     baseline_summary[0].metric("Baseline outcome rate", baseline_rate_label)
     baseline_summary[1].metric(baseline_review_label, format_review(baseline_review_expenditure))
     baseline_summary[2].metric(baseline_outcome_label, baseline.accepted_outcomes)
-    baseline_summary[3].metric("Baseline total expenditure", f"${baseline.total_cost:.2f}")
-    baseline_summary[4].metric(baseline_cost_label, f"${baseline.cost_per_accepted_outcome:.4f}" if baseline.cost_per_accepted_outcome is not None else "Unavailable: zero outcomes")
+    baseline_summary[3].metric("Baseline total expenditure", format_currency(baseline.total_cost))
+    baseline_summary[4].metric(baseline_cost_label, format_currency(baseline.cost_per_accepted_outcome, precision=4) if baseline.cost_per_accepted_outcome is not None else "Unavailable: zero outcomes")
     st.caption("All expenditure and unit-cost values are USD.")
     st.caption("Accepted outcome counts use nearest-integer rounding with exact halves rounded upward. A zero count makes unit cost unavailable, never zero or infinity.")
     return {"matrix": matrix, "baseline": baseline, "selected": selected, "acceptance_rates": acceptance_rates, "review_levels": review_levels}
@@ -158,7 +159,12 @@ def render_recorded_sensitivity(st, snapshot: dict[str, Any], *, session_id: str
         def money(value: Any, *, status: str = "complete") -> str:
             if value is None:
                 return "Unknown / incomplete"
-            return f"${value:.4f} USD" if status == "complete" else f"${value:.4f} USD known; partial"
+            return format_currency(value, include_currency_code=True) + ("" if status == "complete" else " known; partial")
+
+        def outcome_money(value: Any, count: Any) -> str:
+            if value is not None:
+                return format_currency(value, precision=4)
+            return "Undefined: zero outcomes" if count == 0 else "Unknown / incomplete"
 
         labor_status = "complete" if snapshot.get("measurement_completeness", {}).get("labor_cost") else "partial"
         inference_status = "complete" if snapshot.get("measurement_completeness", {}).get("inference_cost") else "partial"
@@ -176,9 +182,9 @@ def render_recorded_sensitivity(st, snapshot: dict[str, Any], *, session_id: str
             {"Recorded measure": "Inference cost", "Value": money(snapshot.get("known_inference_cost"), status=inference_status), "Source": "Recorded attempts and saved costing basis"},
             {"Recorded measure": "Saved inference costing basis", "Value": basis_labels.get(assumptions.get("inference_cost_basis"), "Unknown / legacy basis unavailable"), "Source": "Session economic assumptions"},
             {"Recorded measure": "Total workflow cost", "Value": money(snapshot.get("total_workflow_cost")), "Source": "Authoritative session economics reconstruction"},
-            {"Recorded measure": "Cost per approved invoice", "Value": money(snapshot.get("cost_per_accepted")), "Source": "Authoritative session economics reconstruction"},
-            {"Recorded measure": "Cost per correctly approved invoice", "Value": money(snapshot.get("cost_per_correctly_accepted")), "Source": "Authoritative session economics reconstruction"},
-            {"Recorded measure": "Cost per correctly dispositioned invoice", "Value": money(snapshot.get("cost_per_correctly_dispositioned")), "Source": "Authoritative session economics reconstruction"},
+            {"Recorded measure": "Cost per approved invoice", "Value": outcome_money(snapshot.get("cost_per_accepted"), snapshot.get("accepted_count")), "Source": "Authoritative session economics reconstruction"},
+            {"Recorded measure": "Cost per correctly approved invoice", "Value": outcome_money(snapshot.get("cost_per_correctly_accepted"), snapshot.get("correctly_accepted_count")), "Source": "Authoritative session economics reconstruction"},
+            {"Recorded measure": "Cost per correctly dispositioned invoice", "Value": outcome_money(snapshot.get("cost_per_correctly_dispositioned"), snapshot.get("correctly_dispositioned_count")), "Source": "Authoritative session economics reconstruction"},
         ]
         st.dataframe(baseline_rows, hide_index=True, width="stretch")
         if not complete:
@@ -288,10 +294,10 @@ def _published(st) -> None:
     values = article_scenario(generated=generated, accepted=accepted, generation=generation, review=review, rework=rework, other=other)
     cards = st.columns(4)
     cards[0].metric("Rejected outputs", values["rejected_outputs"])
-    cards[1].metric("Total synthetic work cost", f"${values['total_cost']:.2f}")
-    cards[2].metric("Generation only / output", f"${values['generation_cost_per_output']:.4f}" if values["generation_cost_per_output"] is not None else "Undefined: zero outputs")
-    cards[3].metric("Accepted outcome cost", f"${values['accepted_outcome_cost']:.4f}" if values["accepted_outcome_cost"] is not None else "Undefined: zero accepted")
-    st.write(f"Total processing cost per generated output: {'$' + format(values['total_cost_per_generated_output'], '.4f') if values['total_cost_per_generated_output'] is not None else 'Undefined: zero outputs'}")
+    cards[1].metric("Total synthetic work cost", format_currency(values["total_cost"]))
+    cards[2].metric("Generation only / output", format_currency(values["generation_cost_per_output"], precision=4) if values["generation_cost_per_output"] is not None else "Undefined: zero outputs")
+    cards[3].metric("Accepted outcome cost", format_currency(values["accepted_outcome_cost"], precision=4) if values["accepted_outcome_cost"] is not None else "Undefined: zero accepted")
+    st.write(f"Total processing cost per generated output: {format_currency(values['total_cost_per_generated_output'], precision=4) if values['total_cost_per_generated_output'] is not None else 'Undefined: zero outputs'}")
     st.info("Independently verified outcome cost: Unavailable · Realized economic value: Not established. Rejected outputs and failed work remain in the cost numerator.")
     st.bar_chart({"Cost component": ["Generation", "Human review", "Rework / retries", "Other"], "USD": [float(generation), float(review), float(rework), float(other)]}, x="Cost component", y="USD")
     payload = hypothetical_export(mode="published-example", scenario_id="article-example", assumptions={"generated": generated, "accepted": accepted, "generation": generation, "review": review, "rework": rework, "other": other}, outputs=values)
@@ -342,18 +348,20 @@ def _hypothetical(st) -> None:
     profile = ModelCostProfile(ModelIdentity("calculator", "hypothetical-rate"), "USD", in_rate, out_rate, "user-defined", "Calculator what-if only") if in_rate is not None and out_rate is not None else None
     result = compare_workflows(scenario, profile)
     cards = st.columns(4)
-    cards[0].metric("Manual workflow cost", f"${result.manual_total_cost:.4f}")
-    cards[1].metric("Agent-assisted workflow cost", f"${result.agent_modeled_total_cost:.4f}" if result.agent_modeled_total_cost is not None else "Unknown / incomplete")
-    cards[2].metric("Generation expenditure", f"${result.generation_expenditure:.6f}" if result.generation_expenditure is not None else "Unknown")
-    cards[3].metric("Modeled cost difference", f"${result.absolute_cost_difference:.4f}" if result.absolute_cost_difference is not None else "Unknown")
-    st.caption(f"Known agent non-generation subtotal: ${result.agent_non_token_cost:.4f} · Agent total cost: {'complete' if result.agent_modeled_total_cost is not None else 'Unknown because selected generation cost is unavailable'}")
+    cards[0].metric("Manual workflow cost", format_currency(result.manual_total_cost))
+    cards[1].metric("Agent-assisted workflow cost", format_currency(result.agent_modeled_total_cost) if result.agent_modeled_total_cost is not None else "Unknown / incomplete")
+    cards[2].metric("Generation expenditure", format_currency(result.generation_expenditure) if result.generation_expenditure is not None else "Unknown")
+    cards[3].metric("Modeled cost difference", format_currency(result.absolute_cost_difference) if result.absolute_cost_difference is not None else "Unknown")
+    st.caption(f"Known agent non-generation subtotal: {format_currency(result.agent_non_token_cost)} · Agent total cost: {'complete' if result.agent_modeled_total_cost is not None else 'Unknown because selected generation cost is unavailable'}")
     cards = st.columns(4)
-    cards[0].metric("Manual cost / accepted", f"${result.manual_cost_per_accepted_outcome:.4f}" if result.manual_cost_per_accepted_outcome is not None else "Undefined / unknown")
-    cards[1].metric("Agent cost / accepted", f"${result.agent_cost_per_accepted_outcome:.4f}" if result.agent_cost_per_accepted_outcome is not None else "Undefined / unknown")
+    manual_unit_cost = format_currency(result.manual_cost_per_accepted_outcome, precision=4) if result.manual_cost_per_accepted_outcome is not None else "Undefined: zero accepted outcomes" if acceptance_established and manual_accepted == 0 else "Unknown: accepted count not established"
+    agent_unit_cost = format_currency(result.agent_cost_per_accepted_outcome, precision=4) if result.agent_cost_per_accepted_outcome is not None else "Undefined: zero accepted outcomes" if acceptance_established and agent_accepted == 0 else "Unknown: accepted count not established or cost unavailable"
+    cards[0].metric("Manual cost / accepted", manual_unit_cost)
+    cards[1].metric("Agent cost / accepted", agent_unit_cost)
     cards[2].metric("Independent verification cost", "Unavailable")
     cards[3].metric("Realized economic value", "Not established")
     st.caption(f"Acceptance basis: {evidence_basis}. A user-entered observed count is not independent verification. Cost per independently verified accepted outcome remains unavailable.")
-    st.write(f"Generation cost per agent output: {'$' + format(result.generation_expenditure / Decimal(generated), '.6f') if generated and result.generation_expenditure is not None else 'Undefined: zero generated outputs' if generated == 0 else 'Unknown'} · Total agent processing cost per generated output: {'$' + format(result.agent_modeled_total_cost / Decimal(generated), '.6f') if generated and result.agent_modeled_total_cost is not None else 'Undefined: zero generated outputs' if generated == 0 else 'Unknown'} · Savings as a percentage of manual modeled cost: {format(result.percentage_difference, '.2f') + '%' if result.percentage_difference is not None else 'Unavailable'}")
+    st.write(f"Generation cost per agent output: {format_currency(result.generation_expenditure / Decimal(generated), precision=4) if generated and result.generation_expenditure is not None else 'Undefined: zero generated outputs' if generated == 0 else 'Unknown'} · Total agent processing cost per generated output: {format_currency(result.agent_modeled_total_cost / Decimal(generated), precision=4) if generated and result.agent_modeled_total_cost is not None else 'Undefined: zero generated outputs' if generated == 0 else 'Unknown'} · Savings as a percentage of manual modeled cost: {format(result.percentage_difference, '.2f') + '%' if result.percentage_difference is not None else 'Unavailable'}")
     for warning in result.cost_shifting_warnings:
         st.warning(warning)
     if result.agent_modeled_total_cost is not None:
@@ -444,13 +452,13 @@ def _recorded(st, sessions, references, invoices, session_label, duration_label,
         inference = Decimal("0"); inference_complete = False
     total = labor + inference if effort_complete and inference_complete else None
     cols = st.columns(3)
-    cols[0].metric("Labor at selected rate", f"${labor:.4f}" + ("" if effort_complete else " · partial"))
-    cols[1].metric("Inference cost", f"${inference:.6f}" if inference_complete else "Unknown / incomplete")
-    cols[2].metric("Alternative workflow cost", f"${total:.4f}" if total is not None else "Unknown / incomplete")
+    cols[0].metric("Labor at selected rate", format_currency(labor) + ("" if effort_complete else " · partial"))
+    cols[1].metric("Inference cost", format_currency(inference) if inference_complete else "Unknown / incomplete")
+    cols[2].metric("Alternative workflow cost", format_currency(total) if total is not None else "Unknown / incomplete")
     cols = st.columns(3)
     def cost_ratio(count: int) -> str:
         ratio, reason = cost_per_count(total, count, "outcomes")
-        return f"${ratio:.4f}" if ratio is not None else "Undefined: zero outcomes" if reason and count == 0 else "Unknown / incomplete"
+        return format_currency(ratio, precision=4) if ratio is not None else "Undefined: zero outcomes" if reason and count == 0 else "Unknown / incomplete"
     cols[0].metric("Cost per approved invoice", cost_ratio(snapshot["accepted_count"]))
     cols[1].metric("Cost per correctly approved invoice", cost_ratio(snapshot["correctly_accepted_count"]))
     cols[2].metric("Cost per correctly dispositioned invoice", cost_ratio(snapshot["correctly_dispositioned_count"]))

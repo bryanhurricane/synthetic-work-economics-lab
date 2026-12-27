@@ -10,6 +10,7 @@ from .costs import (
     quantize_currency,
 )
 from .outcomes import cost_per_accepted_outcome, cost_per_count, summarize_outcomes
+from .formatting import format_currency
 from .sensitivity import (
     AcceptanceReviewSensitivity,
     SensitivityPoint,
@@ -30,6 +31,7 @@ __all__ = [
     "calculate_labor_cost",
     "calculate_manual_human_costs",
     "calculate_token_cost",
+    "format_currency",
     "compare_workflows",
     "cost_per_accepted_outcome",
     "cost_per_count",

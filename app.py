@@ -59,6 +59,7 @@ from synthetic_work_economics.ollama import (
 )
 from synthetic_work_economics.providers.base import ExecutionRecord
 from synthetic_work_economics.economics.costs import calculate_labor_cost
+from synthetic_work_economics.economics.formatting import format_currency
 from synthetic_work_economics.economics.workbench import render_economics_calculator, render_recorded_sensitivity
 from synthetic_work_economics.models import ModelIdentity
 from synthetic_work_economics.experiments.invoice_processing.economics import reconstruct_session_economics
@@ -214,7 +215,7 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
         st.error("This lifecycle record is not authorized for controlled case execution. No case was exposed.")
         return
     runner = ControlledWorkflowRunner(coordinator)
-    actor = st.text_input("Researcher / reviewer identity for this assigned case", key=f"evaluation-reviewer-{record.run_id}")
+    actor = st.text_input("Researcher / reviewer identity", key="evaluation-reviewer-identity", help="Saved with each reviewer action. Identity entry is administrative and is outside the active review timer.")
     config_hash = record.frozen_configuration_sha256
     if not record.active_case:
         assignment = record._next_assignment()
@@ -275,7 +276,7 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
     attempts = list(view.attempts)
     if attempts:
         with st.expander("Preserved model execution attempts", expanded=False):
-            st.dataframe([{key: item.get(key) for key in ("attempt_sequence", "model_name", "model_digest", "status", "failure_reason", "recovery_reason", "input_tokens", "output_tokens", "provider_duration_ms", "client_elapsed_ms", "inference_cost")} for item in attempts], hide_index=True)
+            st.dataframe([{**{key: item.get(key) for key in ("attempt_sequence", "model_name", "model_digest", "status", "failure_reason", "recovery_reason", "input_tokens", "output_tokens", "provider_duration_ms", "client_elapsed_ms")}, "inference_cost": format_currency(item.get("inference_cost"), include_currency_code=True)} for item in attempts], hide_index=True)
             for item in attempts:
                 with st.expander(f"Attempt {item.get('attempt_sequence')} raw evidence", expanded=False):
                     st.json(item)
@@ -560,13 +561,7 @@ def _money_text(value: Any) -> str:
 
 
 def _format_money(value: Any, currency: str | None) -> str:
-    if value is None:
-        return "Unavailable"
-    try:
-        amount = Decimal(str(value)).quantize(Decimal("0.01"))
-        return f"{amount:,.2f} {currency or 'Currency unavailable'}"
-    except (InvalidOperation, ValueError):
-        return _money_text(value)
+    return "Unavailable" if value is None else format_currency(value, currency, include_currency_code=True)
 
 
 def _dataframe(st, data, **kwargs):
@@ -888,6 +883,13 @@ def _record_run(st, invoice, run, mode: str, *, initial_output: WorkflowOutput |
     session.__dict__.clear()
     session.__dict__.update(candidate_session.__dict__)
     st.session_state[f"completed-{mode}-{nonce}-{run.workflow_id}-{invoice.case_id}"] = True
+    if mode == "practice":
+        next_case_id = candidate_session.next_case_id
+        next_case_key = f"practice-next-case:{candidate_session.session_id}:{run.workflow_id}"
+        if next_case_id is not None:
+            st.session_state[next_case_key] = next_case_id
+        else:
+            st.session_state.pop(next_case_key, None)
     if (st.session_state.get("active_timer_key") or "").endswith(f"-{invoice.case_id}"):
         st.session_state["active_timer_key"] = None
 
@@ -1263,8 +1265,7 @@ def _render_execution_measurements(st, record: Any) -> None:
     else:
         currency = getattr(record, "pricing_currency", None) or "USD"
         def render_amount(value: Decimal) -> str:
-            cents = value * Decimal("100")
-            return f"{currency} ${value:.8f} ({cents:.6f} cents)"
+            return format_currency(value, currency, include_currency_code=True)
         zero_note = " — confirmed zero under configured illustrative pricing" if total_cost == 0 else ""
         st.write(f"Illustrative input cost: {render_amount(input_cost)} · Output cost: {render_amount(output_cost)} · Total: {render_amount(total_cost)}{zero_note}")
     timings = [{"Measurement": label, "Duration": _format_duration(Decimal(str(getattr(record, attribute)))) if getattr(record, attribute, None) is not None else "Unknown"} for label, attribute in (("Model loading", "load_duration_ms"), ("Prompt processing", "prompt_eval_duration_ms"), ("Generation", "generation_duration_ms"), ("Provider total", "total_duration_ms"), ("Client-observed latency", "client_elapsed_ms"))]
@@ -1482,6 +1483,8 @@ def _manual_case(st, invoice, mode: str = "practice") -> None:
             _render_grounding(st, run.final_grounding)
             _render_deterministic_validation(st, run.final_validation)
             st.success(f"Recorded {action}. Active human effort: {_format_duration(effort_ms)}. Manual inference cost: $0.00.")
+            if mode == "practice":
+                st.rerun()
         except Exception as exc:
             _persistence_failure(st, exc, f"{mode}:{nonce}:manual")
             st.info("Your entered values remain available for another submission attempt.")
@@ -1820,6 +1823,8 @@ def _agent_case(st, invoice, mode: str = "practice") -> None:
             _render_grounding(st, run.final_grounding, title="Final reviewer values — source grounding")
             _render_deterministic_validation(st, run.final_validation, title="Final reviewer values — deterministic verification")
             st.success(f"Recorded reviewed {action}. Active reviewer effort: {effort_ms + recovery_effort_ms} ms. Original provider record and initial output were preserved.")
+            if mode == "practice":
+                st.rerun()
         except Exception as exc:
             _persistence_failure(st, exc, session_key)
             st.info("Your entered values remain available for another submission attempt.")
@@ -1839,9 +1844,15 @@ def _practice_mode(st, invoices, *, mode: str = "practice") -> None:
             nonce = restored_nonce
             st.session_state["practice_session_nonce"] = nonce
             session = _session_for(st, mode, f"{mode}:{nonce}:{workflow_id}")
-    case_ids = list(invoices)
+    case_ids = list(session.presentation_order or invoices)
+    case_select_key = f"case-{mode}-{nonce}-{workflow_id}"
+    if mode == "practice":
+        next_case_key = f"practice-next-case:{session.session_id}:{workflow_id}"
+        next_case_id = st.session_state.pop(next_case_key, None)
+        if next_case_id in case_ids and next_case_id not in session.completed:
+            st.session_state[case_select_key] = next_case_id
     labels = {case_id: f"{case_id} · {'Completed' if case_id in session.completed else 'Unfinished'}" for case_id in case_ids}
-    case_id = st.selectbox("Practice case", case_ids, format_func=lambda value: labels[value], key=f"case-{mode}-{nonce}-{workflow_id}")
+    case_id = st.selectbox("Practice case", case_ids, format_func=lambda value: labels[value], key=case_select_key)
     invoice = invoices[case_id]
     prior_record = session.completed.get(case_id)
     if prior_record is not None and isinstance(prior_record.output.get("source_invoice"), Mapping):
@@ -1960,7 +1971,8 @@ def _render_completed_record(st, invoice, record) -> None:
             st.write("No candidate material deviation was recorded for the retained assessment.")
         if summary["limitations"]:
             st.caption("Evidence limitations: " + "; ".join(summary["limitations"]))
-        st.caption(f"Recorded active reviewer effort: {summary['time_and_cost']['active_human_effort_ms']} ms · provider time: {summary['time_and_cost']['provider_duration_ms']} ms · known inference cost subtotal: {summary['time_and_cost']['known_inference_cost_subtotal']} ({summary['time_and_cost']['inference_cost_completeness']}). These remain separate from financial exposure and realized loss.")
+        known_inference_display = format_currency(summary["time_and_cost"].get("known_inference_cost_subtotal"), invoice.currency, include_currency_code=True)
+        st.caption(f"Recorded active reviewer effort: {summary['time_and_cost']['active_human_effort_ms']} ms · provider time: {summary['time_and_cost']['provider_duration_ms']} ms · known inference cost subtotal: {known_inference_display} ({summary['time_and_cost']['inference_cost_completeness']}). These remain separate from financial exposure and realized loss.")
     with st.expander("Technical evidence and original saved record"):
         st.json(payload)
 
@@ -2270,26 +2282,27 @@ def _results(st) -> None:
             st.caption(f"Primary inference costing basis: {basis_labels.get(basis, 'Unknown / legacy basis unavailable')}. Alternative scenarios are reported separately and are never added to the primary total.")
             token_values = [item.token_pricing_alternative for item in measured]
             local_values = [item.local_compute_alternative for item in measured]
-            token_label = f"${sum(token_values, Decimal('0')):.4f}" if token_values and all(value is not None for value in token_values) else "Unknown / incomplete"
-            local_label = f"${sum(local_values, Decimal('0')):.4f}" if local_values and all(value is not None for value in local_values) else "Unknown / incomplete"
+            token_label = format_currency(sum(token_values, Decimal("0"))) if token_values and all(value is not None for value in token_values) else "Unknown / incomplete"
+            local_label = format_currency(sum(local_values, Decimal("0"))) if local_values and all(value is not None for value in local_values) else "Unknown / incomplete"
             st.write(f"Alternative modeled inference totals — token pricing: {token_label} · local compute allocation: {local_label}")
         ratio = summary.cost_per_correctly_dispositioned
-        ratio_label = f"${ratio:.4f} per correct disposition" if ratio is not None else (("Provisional: no correct dispositions recorded; unfinished cases remain" if pending_rows else "Undefined: no correctly dispositioned cases") if summary.correctly_dispositioned_count == 0 else "Unknown: complete cost data unavailable")
+        ratio_label = f"{format_currency(ratio, precision=4)} per correct disposition" if ratio is not None else (("Provisional: no correct dispositions recorded; unfinished cases remain" if pending_rows else "Undefined: no correctly dispositioned cases") if summary.correctly_dispositioned_count == 0 else "Unknown: complete cost data unavailable")
         accepted_ratio = summary.cost_per_correctly_accepted
-        accepted_ratio_label = f"${accepted_ratio:.4f} per correct acceptance" if accepted_ratio is not None else (("Provisional: no correct acceptances recorded; unfinished cases remain" if pending_rows else "Undefined: no correctly accepted cases") if summary.correctly_accepted_count == 0 else "Unknown")
+        accepted_ratio_label = f"{format_currency(accepted_ratio, precision=4)} per correct acceptance" if accepted_ratio is not None else (("Provisional: no correct acceptances recorded; unfinished cases remain" if pending_rows else "Undefined: no correctly accepted cases") if summary.correctly_accepted_count == 0 else "Unknown")
         economic = st.columns(4)
         economic[0].metric("Cost per correctly accepted", accepted_ratio_label)
         economic[1].metric("Cost per correctly dispositioned", ratio_label)
         economic[2].metric("Correct dispositions", summary.correctly_dispositioned_count)
-        economic[3].metric("Complete workflow cost", f"${total_cost:.4f}" if total_cost is not None else "Unknown")
+        economic[3].metric("Complete workflow cost", format_currency(total_cost) if total_cost is not None else "Unknown")
         inference_complete = bool(inference_costs) and all(value is not None and item.inference_cost_complete for item, value in zip(measured, inference_costs))
-        known_inference_label = f"${known_inference:.4f}" if inference_complete else (f"${known_inference:.4f} known; partial" if any(value is not None for value in inference_costs) else "Unknown")
+        known_inference_label = format_currency(known_inference) if inference_complete else (format_currency(known_inference) + " known; partial" if any(value is not None for value in inference_costs) else "Unknown")
         labor_complete = hourly_rate is not None and all(item.active_effort_completeness == "complete" for item in measured)
         subtotal_complete = bool(complete_costs) and all(value is not None for value in complete_costs)
         any_known_component = any(value is not None for value in labor_costs) or any(value is not None for value in inference_costs)
-        known_subtotal_label = f"${known_subtotal:.4f}" if subtotal_complete else (f"${known_subtotal:.4f} known; partial" if any_known_component else "No recorded expenditure")
-        labor_label = "Unknown" if hourly_rate is None or not any(value is not None for value in labor_costs) else f"${known_labor:.4f}" + (" known; partial effort" if not labor_complete else "")
-        st.write(f"Modeled generation cost: {known_inference_label} · Known human labor: {labor_label} · Known processing-cost subtotal: {known_subtotal_label} · Accepted-Outcome Cost: {f'${summary.accepted_outcome_cost:.4f}' if summary.accepted_outcome_cost is not None else ('Undefined: no accepted outcomes' if summary.accepted_count == 0 else 'Unknown')}")
+        known_subtotal_label = format_currency(known_subtotal) if subtotal_complete else (format_currency(known_subtotal) + " known; partial" if any_known_component else "No recorded expenditure")
+        labor_label = "Unknown" if hourly_rate is None or not any(value is not None for value in labor_costs) else format_currency(known_labor) + (" known; partial effort" if not labor_complete else "")
+        accepted_cost_label = format_currency(summary.accepted_outcome_cost, precision=4) if summary.accepted_outcome_cost is not None else ("Undefined: no accepted outcomes" if summary.accepted_count == 0 else "Unknown")
+        st.write(f"Modeled generation cost: {known_inference_label} · Known human labor: {labor_label} · Known processing-cost subtotal: {known_subtotal_label} · Accepted-Outcome Cost: {accepted_cost_label}")
         if hourly_rate is None:
             st.info("Human labor cost is Unknown because this session has no recorded labor-rate assumption.")
         if workflow_id == "agent-assisted" and session.mode != "demonstration" and compute_rate is None and any(item.inference_cost is None for item in measured):
@@ -2316,11 +2329,11 @@ def _results(st) -> None:
             behavior_assessment = assessment_from_dict(record.output.get("behavioral_assessment"))
             verification = score.verification_effectiveness if score else None
             case_state = "Terminal technical failure" if record.output.get("terminal_status") == "technical_failure" else "Completed business disposition"
-            inference_label = "$0.000000 · no model inference" if workflow_id == "manual" else "$0.000000 · prerecorded output" if session.mode == "demonstration" else "Unknown" if measurement.inference_cost is None else f"${measurement.inference_cost:.6f}" + (" · partial" if not measurement.inference_cost_complete else "")
+            inference_label = format_currency(Decimal("0")) + " · no model inference" if workflow_id == "manual" else format_currency(Decimal("0")) + " · prerecorded output" if session.mode == "demonstration" else "Unknown" if measurement.inference_cost is None else format_currency(measurement.inference_cost) + (" · partial" if not measurement.inference_cost_complete else "")
             case_rows.append({"Case": record.case_id, "Case state": case_state, "Outcome": score.outcome.value.replace("_", " ").title() if score else "Technical failure", "Active human effort": _format_duration(measurement.active_human_effort_ms) + (" · partial" if measurement.active_effort_completeness != "complete" else ""), "Effort completeness": measurement.active_effort_completeness, "Elapsed completeness": measurement.elapsed_duration_completeness, "Model execution attempts": record.output.get("attempt_count") if record.output.get("attempt_count") is not None else "Unknown", "Failed model attempts": record.output.get("failed_attempt_count") if record.output.get("failed_attempt_count") is not None else "Unknown", "Recovery attempts": record.output.get("recovery_attempt_count") if record.output.get("recovery_attempt_count") is not None else "Unknown", "Inference cost": inference_label, "Provider duration completeness": "Complete" if measurement.provider_duration_complete else "Partial / unavailable", "Token completeness": "Complete" if measurement.token_measurement_complete else "Partial / unavailable", "Client duration completeness": "Complete" if measurement.client_duration_complete else "Partial / unavailable", "Input tokens": _format_count(measurement.input_tokens), "Output tokens": _format_count(measurement.output_tokens), "Initial extraction": str(score.extraction_accuracy) if score else "Not scored", "Final field correctness": str(score.final_field_accuracy) if score else "Not scored", "Disposition correctness": str(score.disposition_accuracy) if score else "Not scored", "Reviewer activity": verification.reviewer_activity_count if verification else "Not scored", "Successful extraction correction": verification.extraction_error_corrected if verification else "Not scored", "Affected-field detection": ("Unverified" if verification.affected_field_identified is None else str(verification.affected_field_identified)) if verification else "Not scored", "Initial model recommendation": initial_output.get("decision", "Unavailable"), "Final human disposition": final_output.get("decision", record.decision), "Candidate material findings": len(behavior_assessment.findings) if behavior_assessment else "Unknown", "Behavior assessment": behavior_assessment.assessment_status if behavior_assessment else "Unavailable", "Quality warning": score.quality_warning or "None" if score else "Not scored"})
         _dataframe(st, case_rows, hide_index=True)
         if pending_rows:
-            pending_table = [{"Case": item.case_id, "State": item.case_state.replace("_", " ").title(), "Active human effort": (_format_duration(item.measurement.active_human_effort_ms) + " known; partial") if item.measurement.active_effort_completeness == "partial" else "Unknown / not recorded" if item.measurement.active_effort_completeness == "unavailable" else _format_duration(item.measurement.active_human_effort_ms), "Known labor cost": "Unknown" if hourly_rate is None or item.measurement.active_effort_completeness == "unavailable" else f"${calculate_labor_cost(item.measurement.active_human_effort_ms / Decimal('60000'), hourly_rate):.6f} known; partial", "Model execution attempts": item.attempt_count if item.attempt_count is not None else "Unknown", "Failed model attempts": item.failed_attempt_count if item.failed_attempt_count is not None else "Unknown", "Recovery attempts": item.recovery_attempt_count if item.recovery_attempt_count is not None else "Unknown", "Known inference cost": "Unknown" if item.measurement.inference_cost is None else f"${item.measurement.inference_cost:.6f} known; partial", "Cost status": "No recorded expenditure" if item.attempt_count == 0 and item.measurement.active_effort_completeness == "unavailable" else "Partial; case not terminal"} for item in pending_rows]
+            pending_table = [{"Case": item.case_id, "State": item.case_state.replace("_", " ").title(), "Active human effort": (_format_duration(item.measurement.active_human_effort_ms) + " known; partial") if item.measurement.active_effort_completeness == "partial" else "Unknown / not recorded" if item.measurement.active_effort_completeness == "unavailable" else _format_duration(item.measurement.active_human_effort_ms), "Known labor cost": "Unknown" if hourly_rate is None or item.measurement.active_effort_completeness == "unavailable" else format_currency(calculate_labor_cost(item.measurement.active_human_effort_ms / Decimal("60000"), hourly_rate)) + " known; partial", "Model execution attempts": item.attempt_count if item.attempt_count is not None else "Unknown", "Failed model attempts": item.failed_attempt_count if item.failed_attempt_count is not None else "Unknown", "Recovery attempts": item.recovery_attempt_count if item.recovery_attempt_count is not None else "Unknown", "Known inference cost": "Unknown" if item.measurement.inference_cost is None else format_currency(item.measurement.inference_cost) + " known; partial", "Cost status": "No recorded expenditure" if item.attempt_count == 0 and item.measurement.active_effort_completeness == "unavailable" else "Partial; case not terminal"} for item in pending_rows]
             st.markdown("#### Unfinished cases and expenditure")
             _dataframe(st, pending_table, hide_index=True)
             st.info("Unfinished cases contribute observed attempt expenditure above. Outcome counts exclude them, and all cost-per-outcome ratios are provisional until every case is terminal and cost measurement is complete.")
@@ -2342,8 +2355,8 @@ def _results(st) -> None:
                     scenario_complete = False
                 else:
                     scenario_total += item.model_execution_duration_ms / Decimal("1000") * scenario_compute
-        scenario_ratio = f"${scenario_total / Decimal(scenario_correct):.4f}" if scenario_complete and scenario_correct else ("Undefined: no correct dispositions" if scenario_correct == 0 else "Unknown")
-        st.write(f"Illustrative scenario workflow cost: {'$' + format(scenario_total, '.4f') if scenario_complete else 'Unknown'} · Cost per correctly dispositioned case: {scenario_ratio}. This is a what-if calculation, not a measured or recorded result.")
+        scenario_ratio = format_currency(scenario_total / Decimal(scenario_correct), precision=4) if scenario_complete and scenario_correct else ("Undefined: no correct dispositions" if scenario_correct == 0 else "Unknown")
+        st.write(f"Illustrative scenario workflow cost: {format_currency(scenario_total) if scenario_complete else 'Unknown'} · Cost per correctly dispositioned case: {scenario_ratio}. This is a what-if calculation, not a measured or recorded result.")
     snapshot = reconstruct_session_economics(session, refs, invoices)
     render_recorded_sensitivity(st, snapshot, session_id=session.session_id, workspace="results", session_settings=session.settings)
     if not _public_mode():
@@ -2914,12 +2927,22 @@ def _render_evaluation_workspace(st) -> None:
             summaries = record.scored_export_payload.get("economic_reconstruction", {}).get("workflow_summaries", {})
             for workflow_id, summary in summaries.items():
                 st.markdown(f"#### {workflow_id.replace('-', ' ').title()} reconstruction")
-                st.json({key: summary.get(key) for key in (
+                evaluation_rows = []
+                for key in (
                     "case_count", "cases_attempted", "completed_dispositions", "technical_failure_count",
                     "attempt_count", "correctly_accepted_count", "correctly_dispositioned_count",
                     "active_human_effort_ms", "known_cost_subtotal", "total_workflow_cost",
                     "cost_per_correctly_dispositioned", "cost_complete", "financial_exposure_status",
-                )})
+                ):
+                    value = summary.get(key)
+                    if key in {"known_cost_subtotal", "total_workflow_cost"}:
+                        value = format_currency(value)
+                    elif key == "cost_per_correctly_dispositioned":
+                        value = format_currency(value, precision=4) if value is not None else "Undefined: zero correct dispositions" if summary.get("correctly_dispositioned_count") == 0 else "Unknown"
+                    elif value is None:
+                        value = "Unknown"
+                    evaluation_rows.append({"Measure": key.replace("_", " ").title(), "Value": value})
+                st.dataframe(evaluation_rows, hide_index=True)
 
     if readiness:
         st.markdown("#### Researcher decisions still required")
