@@ -102,6 +102,12 @@ class FakeStreamlit:
 
 
 class WorkbenchApplicationTests(unittest.TestCase):
+    def test_default_workbench_storage_is_isolated_from_parent_project(self):
+        expected = Path("/isolated-home/.synthetic-work-economics-lab/workbench")
+        with patch.dict("os.environ", {}, clear=True), patch("app.Path.home", return_value=Path("/isolated-home")), patch("app.WorkbenchStore") as store_type:
+            app._store()
+            store_type.assert_called_once_with(str(expected))
+
     def _submit_after_check(self, invoice, workflow_id, *, prefix, initial=None, disposition="Accept", reason=None, secondary=None, reviewer_notes="", widget_values=None):
         state = {}
         defaults = {

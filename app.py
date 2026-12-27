@@ -227,7 +227,7 @@ def _model_pricing_status(st, identifier: str) -> str:
 
 
 def _store() -> WorkbenchStore:
-    return WorkbenchStore(os.environ.get("SWE_WORKBENCH_DIR", str(Path.home() / ".synthetic-work-economics" / "workbench")))
+    return WorkbenchStore(os.environ.get("SWE_WORKBENCH_DIR", str(Path.home() / ".synthetic-work-economics-lab" / "workbench")))
 
 
 def _money_text(value: Any) -> str:

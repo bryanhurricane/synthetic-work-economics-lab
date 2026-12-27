@@ -18,7 +18,7 @@ Run the application with `streamlit run app.py`. Stop it with Ctrl+C. Run tests 
 
 ## Local session storage
 
-The default session location is `~/.synthetic-work-economics/workbench`, outside the repository. `SWE_WORKBENCH_DIR` selects a different directory. Keep the directory private and back it up according to the researcher's records policy. Do not commit session files or downloaded evidence exports.
+The default session location is `~/.synthetic-work-economics-lab/workbench`, outside the repository and separate from the parent project's `~/.synthetic-work-economics/workbench`. `SWE_WORKBENCH_DIR` selects a different directory. The lab does not migrate or modify records in the parent project's directory. Keep the lab directory private and back it up according to the researcher's records policy. Do not commit session files or downloaded evidence exports.
 
 Completed decisions are locked. Deletion is restricted to eligible incomplete practice sessions and uses the application's protected deletion path. Do not remove records manually while the workbench is running.
 

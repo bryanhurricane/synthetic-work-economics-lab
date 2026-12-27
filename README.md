@@ -33,7 +33,7 @@ python -m pip install -e ".[dev,workbench]"
 streamlit run app.py
 ```
 
-Open the local URL printed by Streamlit. Stop the server with **Ctrl+C** in its terminal. By default, session records are kept outside the repository at `~/.synthetic-work-economics/workbench`. Set `SWE_WORKBENCH_DIR` to choose another local directory. Do not put personal session records in this repository.
+Open the local URL printed by Streamlit. Stop the server with **Ctrl+C** in its terminal. By default, session records are kept outside the repository at `~/.synthetic-work-economics-lab/workbench`, separate from the parent project's `~/.synthetic-work-economics/workbench` records. Set `SWE_WORKBENCH_DIR` to choose another local directory. The lab does not migrate or modify records in the parent project's directory. Do not put personal session records in this repository.
 
 ## Explore the laboratory
 
