@@ -274,11 +274,39 @@ class WorkbenchApplicationTests(unittest.TestCase):
             rendered.button(key="overview-open-evaluation-locked").click().run()
             self.assertFalse(list(rendered.exception))
             self.assertEqual(rendered.radio(key="workspace-mode").value, "Evaluation (locked)")
-            self.assertTrue(any("24 unique synthetic cases" in str(metric.value) for metric in rendered.metric))
+            self.assertTrue(any("unavailable in public" in item.value for item in rendered.warning))
+            self.assertFalse(any("24 unique synthetic cases" in str(metric.value) for metric in rendered.metric))
+            self.assertFalse(any(button.label == "Create preparation record" for button in rendered.button))
             rendered.radio(key="workspace-mode").set_value("Overview").run()
             rendered.button(key="overview-open-results").click().run()
             self.assertFalse(list(rendered.exception))
             self.assertTrue(any("Results" in item.value for item in rendered.subheader))
+
+    def test_evaluation_workspace_creates_only_a_local_preparation_record(self):
+        import os
+        from streamlit.testing.v1 import AppTest
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        with TemporaryDirectory() as workbench, TemporaryDirectory() as evaluations, patch.dict(os.environ, {
+            "SWE_WORKBENCH_DIR": workbench,
+            "SWE_EVALUATION_DIR": evaluations,
+            "SWE_PUBLIC_MODE": "0",
+            "SWE_DEMONSTRATION_ONLY": "0",
+            "SWE_OLLAMA_BASE_URL": "http://127.0.0.1:1",
+        }, clear=False):
+            rendered = AppTest.from_file(str(app_path), default_timeout=20).run()
+            rendered.button(key="overview-open-evaluation-locked").click().run()
+            self.assertFalse(list(rendered.exception))
+            self.assertTrue(any(button.label == "Create preparation record" for button in rendered.button))
+            rendered.button(key="evaluation-create-preparation").click().run()
+            self.assertFalse(list(rendered.exception))
+            self.assertTrue(any("Researcher decisions still required" in item.value for item in rendered.markdown))
+            store = app.EvaluationStore(evaluations)
+            records = store.list_runs()
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].stage, app.LifecycleStage.PREPARATION.value)
+            self.assertEqual(records[0].run_kind, "formal_evaluation")
+            self.assertFalse(records[0].assignments)
+            self.assertIsNone(records[0].protected_artifacts)
 
     def test_persisted_manual_completion_renders_locked_view_before_timer_or_editor(self):
         from tempfile import TemporaryDirectory

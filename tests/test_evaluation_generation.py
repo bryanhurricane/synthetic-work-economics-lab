@@ -12,7 +12,9 @@ from synthetic_work_economics.experiments.invoice_processing.contracts import co
 from synthetic_work_economics.experiments.invoice_processing.evaluation_generation import (
     EvaluationRecipe,
     generate_development_fixture_population,
+    validate_reference_completeness,
 )
+from synthetic_work_economics.experiments.invoice_processing.contracts import InvoiceInput, ReferenceAnswer
 
 
 def _development_recipes() -> tuple[EvaluationRecipe, ...]:
@@ -33,21 +35,32 @@ def _development_recipes() -> tuple[EvaluationRecipe, ...]:
                     "schema_version": "1.0", "case_id": "development-placeholder",
                     "supplier": {"name": f"Development Supplier {category} {pair_index} {side}"},
                     "invoice_id": invoice_id, "invoice_date": "2026-12-01",
-                    "line_items": [{"item_id": f"dev-{pair_index}-{side}", "description": "Synthetic fixture component", "quantity": "1", "unit_price": price, "amount": amount}],
+                    "due_date": None,
+                    "line_items": [{"item_id": f"dev-{pair_index}-{side}", "description": "Synthetic fixture component", "quantity": "1", "unit_price": price, "amount": amount, "ordered_quantity": None, "shipment_quantity": None, "ambiguous": False}],
                     "subtotal": total, "tax": "0.00", "total": total, "currency": "USD", "purchase_order_id": po,
+                    "supporting_documents": [],
                 }
                 applicability = "applicable" if category == "exception" else "waived"
                 source_values = {
                     "supplier.name": source["supplier"]["name"], "invoice_id": invoice_id,
-                    "invoice_date": source["invoice_date"], "line_items": 1,
+                    "invoice_date": source["invoice_date"], "due_date": None, "line_items": 1,
                     "line_items[0].description": "Synthetic fixture component", "line_items[0].quantity": "1",
                     "line_items[0].unit_price": price, "line_items[0].amount": amount,
+                    "line_items[0].item_id": source["line_items"][0]["item_id"],
+                    "line_items[0].ordered_quantity": None, "line_items[0].shipment_quantity": None,
+                    "line_items[0].ambiguous": False,
                     "subtotal": total, "tax": "0.00", "total": total, "currency": "USD", "purchase_order_id": None,
+                    "supporting_documents": [],
+                }
+                classifications = {
+                    "due_date": {"classification": "conditionally_required", "applicability": "waived", "reason": "Development fixture has no due date."},
+                    "purchase_order_id": {"classification": "conditionally_required", "applicability": applicability, **({"reason": "Development fixture PO applicability"} if applicability == "waived" else {})},
+                    "supporting_documents": {"classification": "conditionally_required", "applicability": "waived", "reason": "Development fixture requires no supporting documents."},
                 }
                 reference = {
                     "schema_version": "1.0", "case_id": "development-reference-placeholder",
                     "expected_source_values": source_values,
-                    "field_classifications": {"purchase_order_id": {"classification": "conditionally_required", "applicability": applicability, **({"reason": "Development fixture PO applicability"} if applicability == "waived" else {})}},
+                    "field_classifications": classifications,
                     "expected_validation_results": [],
                     "expected_business_rule_triggers": [reason] if reason else [],
                     "expected_primary_escalation_reason": reason,
@@ -96,6 +109,23 @@ def test_development_population_is_seed_reproducible_balanced_and_blinded():
         assert outcomes.count("Accept") == outcomes.count("Escalate") == 3
 
 
+def test_reference_completeness_checks_authored_values_independently():
+    recipe = _development_recipes()[0]
+    invoice = InvoiceInput.from_dict(recipe.source_invoice)
+    reference = ReferenceAnswer.from_dict({**recipe.reference_answer, "case_id": "reference-check"})
+    validate_reference_completeness(invoice, reference)
+
+    missing = dict(recipe.reference_answer)
+    missing["expected_source_values"] = dict(missing["expected_source_values"])
+    del missing["expected_source_values"]["line_items[0].unit_price"]
+    with pytest.raises(ValueError, match="source-value coverage mismatch"):
+        validate_reference_completeness(invoice, ReferenceAnswer.from_dict({**missing, "case_id": "reference-check"}))
+
+    unsupported = dict(recipe.reference_answer)
+    unsupported["expected_source_values"] = dict(unsupported["expected_source_values"])
+    unsupported["expected_source_values"]["purchase_order_id"] = "INVENTED-PO"
+    with pytest.raises(ValueError, match="purchase_order_id"):
+        validate_reference_completeness(invoice, ReferenceAnswer.from_dict({**unsupported, "case_id": "reference-check"}))
 def test_duplicate_invoice_content_and_invoice_ids_are_rejected():
     recipes = list(_development_recipes())
     recipes[1] = replace(recipes[1], source_invoice=recipes[0].source_invoice)

@@ -156,6 +156,7 @@ def reconstruct_session_economics(session, references, invoices) -> dict:
         "recovery_attempt_count": recovery_attempts,
         "prerecorded_output_count": sum(session.mode == "demonstration" and case.record is not None for case in cases),
         "completed_dispositions": sum(case.score is not None for case in cases),
+        "technical_failure_count": sum(case.case_state == "terminal_technical_failure" for case in cases),
         "accepted_count": accepted, "correctly_accepted_count": correct_accept,
         "correctly_dispositioned_count": correct_disposition,
         "incorrectly_accepted_count": sum(case.outcome.value == "incorrectly_accepted" for case in scores),

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import copy
 import tempfile
 import uuid
 from dataclasses import asdict, dataclass, field, is_dataclass
@@ -67,6 +68,7 @@ class LifecycleStage(str, Enum):
 class EvaluationLifecycle:
     run_id: str
     protocol_version: str
+    run_kind: str = "formal_evaluation"
     stage: str = LifecycleStage.PREPARATION.value
     created_at_utc: str = ""
     updated_at_utc: str = ""
@@ -79,10 +81,12 @@ class EvaluationLifecycle:
     execution_started: dict[str, Any] | None = None
     active_case: dict[str, Any] | None = None
     assignments: tuple[dict[str, Any], ...] = ()
+    protected_artifacts: dict[str, Any] | None = None
     terminal_cases: dict[str, dict[str, Any]] = field(default_factory=dict)
     release_authorization: dict[str, Any] | None = None
     verification_record: dict[str, Any] | None = None
     scored_export: dict[str, Any] | None = None
+    scored_export_payload: dict[str, Any] | None = None
     audit_events: list[dict[str, Any]] = field(default_factory=list)
     storage_revision: int = 0
 
@@ -91,15 +95,21 @@ class EvaluationLifecycle:
             raise LifecycleError("invalid lifecycle run identifier")
         if self.stage not in {stage.value for stage in LifecycleStage}:
             raise LifecycleError("unknown evaluation lifecycle stage")
+        if self.run_kind not in {"formal_evaluation", "development_fixture"}:
+            raise LifecycleError("unknown evaluation lifecycle run kind")
         if not self.protocol_version:
             raise LifecycleError("protocol version is required")
         if type(self.storage_revision) is not int or self.storage_revision < 0:
             raise LifecycleError("storage revision must be a non-negative integer")
 
     @classmethod
-    def new(cls, protocol_version: str) -> "EvaluationLifecycle":
+    def new(cls, protocol_version: str, *, development_fixture: bool = False) -> "EvaluationLifecycle":
         now = _utc_now()
-        return cls("run-" + uuid.uuid4().hex[:24], protocol_version, created_at_utc=now, updated_at_utc=now)
+        return cls(
+            "run-" + uuid.uuid4().hex[:24], protocol_version,
+            run_kind="development_fixture" if development_fixture else "formal_evaluation",
+            created_at_utc=now, updated_at_utc=now,
+        )
 
     def readiness_issues(self) -> tuple[str, ...]:
         issues = []
@@ -150,13 +160,18 @@ class EvaluationLifecycle:
     def seal_population(self, population, store: "EvaluationStore", *, actor: str) -> None:
         if self.stage != LifecycleStage.FROZEN.value:
             raise LifecycleError("generation is blocked until an approved configuration is frozen")
+        if population.artifact_class != self.run_kind:
+            raise LifecycleError("development fixtures cannot be promoted into a formal evaluation run")
         if population.commitment.frozen_configuration_sha256 != self.frozen_configuration_sha256:
             raise LifecycleError("population configuration fingerprint differs from the frozen configuration")
         if self.dataset_id is not None:
             raise LifecycleError("a population has already been sealed for this run")
         _require_actor(actor, "seal one generated population", self.run_id)
         prior_stage = self.stage
-        store._write_bundle(self.run_id, population.protected_bundle(), population._reviewer_artifact())
+        self.protected_artifacts = {
+            "protected": population.protected_bundle(),
+            "reviewer": population._reviewer_artifact(),
+        }
         self.dataset_id = population.dataset_id
         self.assignments = tuple({
             "case_id": item.case_id, "workflow_id": item.workflow_id,
@@ -220,6 +235,81 @@ class EvaluationLifecycle:
         self.active_case["status"] = status
         self._record_event("checkpoint_assigned_case", actor, {"case_id": self.active_case["case_id"], **checkpoint})
 
+    def record_active_execution_attempt(self, attempt: Mapping[str, Any], *, actor: str) -> None:
+        if self.stage != LifecycleStage.EXECUTING.value or not self.active_case or self.active_case.get("workflow_id") != "agent-assisted":
+            raise LifecycleError("execution attempts require the active assigned agent-assisted case")
+        if self.active_case.get("status") not in {"active", "paused"}:
+            raise LifecycleError("execution attempt cannot be appended to this case state")
+        if not isinstance(attempt, Mapping):
+            raise LifecycleError("execution attempt evidence must be an object")
+        history = self.active_case.setdefault("execution_attempts", [])
+        retry = self.frozen_configuration.get("retry_policy", {}) if self.frozen_configuration else {}
+        maximum = retry.get("max_attempts") if isinstance(retry, Mapping) else None
+        if type(maximum) is not int or len(history) >= maximum:
+            raise LifecycleError("frozen execution-attempt allowance is exhausted")
+        record = _json_value(dict(attempt))
+        if record.get("attempt_sequence") != len(history) + 1:
+            raise LifecycleError("execution attempt sequence must be contiguous")
+        if not record.get("attempt_id") or any(item.get("attempt_id") == record["attempt_id"] for item in history):
+            raise LifecycleError("execution attempt identity is missing or duplicated")
+        model = self.frozen_configuration.get("model", {}) if self.frozen_configuration else {}
+        allowed = {model.get("digest"), *model.get("approved_replacement_digests", ())} if isinstance(model, Mapping) else set()
+        if record.get("model_digest") not in allowed:
+            raise LifecycleError("attempt model digest is not approved by the frozen configuration")
+        if record.get("status") not in {"in_progress", "completed", "timeout", "invalid_output", "provider_error", "failed"}:
+            raise LifecycleError("execution attempt has an unknown status")
+        _require_actor(actor, "record model execution evidence", record["attempt_id"])
+        history.append(record)
+        self.active_case["status"] = "interrupted" if record["status"] == "in_progress" else "active" if record["status"] == "completed" else "paused"
+        self._record_event("record_model_attempt", actor, {"case_id": self.active_case["case_id"], **record})
+
+    def finish_active_execution_attempt(self, attempt_id: str, evidence: Mapping[str, Any], *, actor: str) -> None:
+        if self.stage != LifecycleStage.EXECUTING.value or not self.active_case:
+            raise LifecycleError("there is no active case for this model attempt")
+        history = self.active_case.get("execution_attempts", [])
+        match = next((item for item in history if item.get("attempt_id") == attempt_id), None)
+        if match is None or match.get("status") != "in_progress":
+            raise LifecycleError("attempt is not an unfinished persisted execution")
+        if not isinstance(evidence, Mapping) or evidence.get("status") not in {"completed", "timeout", "invalid_output", "provider_error", "failed"}:
+            raise LifecycleError("finished attempt requires a recognized terminal execution status")
+        if evidence.get("attempt_sequence") != match.get("attempt_sequence") or evidence.get("model_digest") != match.get("model_digest"):
+            raise LifecycleError("finished attempt identity differs from its persisted start record")
+        _require_actor(actor, "complete model execution evidence", attempt_id)
+        match.update(_json_value(dict(evidence)))
+        self.active_case["status"] = "active" if match["status"] == "completed" else "paused"
+        self._record_event("complete_model_attempt", actor, {"case_id": self.active_case["case_id"], **match})
+
+    def close_interrupted_attempts(self, *, actor: str, reason: str) -> None:
+        if self.stage != LifecycleStage.EXECUTING.value or not self.active_case:
+            raise LifecycleError("there is no active case with interrupted model attempts")
+        unfinished = [item for item in self.active_case.get("execution_attempts", ()) if item.get("status") == "in_progress"]
+        if not unfinished:
+            return
+        _require_actor(actor, reason, self.active_case["case_id"])
+        for item in unfinished:
+            item["status"] = "failed"
+            item["failure_reason"] = "interrupted_execution_outcome_unavailable"
+            item["interruption_note"] = reason.strip()
+            item["telemetry_completeness"] = "unavailable"
+        self.active_case["status"] = "active"
+        self._record_event("close_interrupted_model_attempt", actor, {"case_id": self.active_case["case_id"], "attempt_ids": [item["attempt_id"] for item in unfinished]})
+
+    def store_agent_candidate(self, candidate: Mapping[str, Any], *, actor: str) -> None:
+        if self.stage != LifecycleStage.EXECUTING.value or not self.active_case or self.active_case.get("workflow_id") != "agent-assisted":
+            raise LifecycleError("agent candidate requires the active assigned agent-assisted case")
+        if self.active_case.get("status") != "active":
+            raise LifecycleError("a failed agent case must recover with a valid output before review")
+        if not isinstance(candidate, Mapping) or not isinstance(candidate.get("workflow_output"), Mapping):
+            raise LifecycleError("candidate must preserve a structured workflow output")
+        output = WorkflowOutput.from_dict(candidate["workflow_output"])
+        if output.case_id != self.active_case["case_id"] or output.workflow_id != "agent-assisted" or output.processing_status != "completed":
+            raise LifecycleError("candidate output does not match the active case or is not valid and completed")
+        if not self.active_case.get("execution_attempts") or self.active_case["execution_attempts"][-1].get("status") != "completed":
+            raise LifecycleError("a completed candidate requires a completed preserved model attempt")
+        _require_actor(actor, "preserve provisional agent candidate", output.case_id)
+        self.active_case["agent_candidate"] = _json_value(dict(candidate))
+        self._record_event("preserve_agent_candidate", actor, {"case_id": output.case_id})
+
     def resume_active_case(self, *, actor: str, current_configuration_sha256: str) -> dict[str, Any]:
         if self.stage != LifecycleStage.EXECUTING.value or self.active_case is None:
             raise LifecycleError("there is no interrupted or paused assigned case to resume")
@@ -265,7 +355,10 @@ class EvaluationLifecycle:
             raise LifecycleError("technical failure cannot receive a business disposition")
         if not isinstance(evidence, Mapping):
             raise LifecycleError("terminal evidence must be an object")
-        attempts = evidence.get("execution_attempts", ())
+        attempts = evidence.get("execution_attempts", self.active_case.get("execution_attempts", ())) if self.active_case else ()
+        active_attempts = self.active_case.get("execution_attempts", ()) if self.active_case else ()
+        if evidence.get("execution_attempts") is not None and list(evidence["execution_attempts"]) != list(active_attempts):
+            raise LifecycleError("terminal evidence attempts differ from the persisted active attempt history")
         if workflow_id == "agent-assisted":
             if not isinstance(attempts, (list, tuple)) or not attempts:
                 raise LifecycleError("agent cases must preserve every model attempt, including terminal failures")
@@ -302,7 +395,7 @@ class EvaluationLifecycle:
         captured = {
             "case_id": case_id, "workflow_id": workflow_id, "block_id": block_id,
             "terminal_status": terminal_status, "decision": decision,
-            "evidence": _json_value(dict(evidence)), "locked": True, "locked_at_utc": _utc_now(),
+            "evidence": _json_value({**dict(evidence), "execution_attempts": list(attempts)}), "locked": True, "locked_at_utc": _utc_now(),
         }
         captured["evidence_sha256"] = sha256_commitment(captured)
         self.terminal_cases[case_id] = captured
@@ -343,11 +436,11 @@ class EvaluationLifecycle:
         if self.stage != LifecycleStage.RELEASED.value or self.commitment_metadata is None:
             raise LifecycleError("commitment verification requires authorized reference release")
         _require_actor(actor, "verify released reference answers", self.run_id)
-        protected = store._read_protected(self.run_id)
+        protected = store._protected_for(self)
         reference_answers = protected.get("reference_answers")
         if not isinstance(reference_answers, Mapping):
             raise LifecycleError("protected reference artifact is malformed")
-        reviewer = store._read_json(store.root / f"{self.run_id}.reviewer.json")
+        reviewer = store._reviewer_artifact_for(self)
         reviewer_cases = reviewer.get("cases")
         if not isinstance(reviewer_cases, list):
             raise LifecycleError("reviewer assignment artifact is malformed")
@@ -390,7 +483,7 @@ class EvaluationLifecycle:
         if self.stage != LifecycleStage.VERIFIED.value or not self.verification_record or self.verification_record.get("status") != "verified":
             raise LifecycleError("scoring requires terminal locks, authorized release, and successful commitment verification")
         _require_actor(actor, "score verified locked cases", self.run_id)
-        protected = store._read_protected(self.run_id)
+        protected = store._protected_for(self)
         answers = protected["reference_answers"]
         for case_id, terminal in self.terminal_cases.items():
             candidate = dict(terminal)
@@ -417,13 +510,81 @@ class EvaluationLifecycle:
             "case_scores": case_scores, "scoring_semantics": "existing Handoff 2 material-field scorer",
             "created_at_utc": _utc_now(), "custody_proven": False,
         }
+        score_export["economic_reconstruction"] = self._reconstruct_economics(store, protected, answers)
+        score_export = _json_value(score_export)
         digest = sha256_commitment(score_export)
-        store._write_score_export(self.run_id, score_export)
         prior_stage = self.stage
         self.scored_export = {"sha256": digest, "case_scores": case_scores, "created_at_utc": score_export["created_at_utc"]}
+        self.scored_export_payload = score_export
         self.stage = LifecycleStage.SCORED.value
         self._record_event("score_and_export", actor, {"scored_export_sha256": digest, "case_count": len(case_scores)}, from_stage=prior_stage)
         return score_export
+
+    def _reconstruct_economics(self, store: "EvaluationStore", protected: Mapping[str, Any], answers: Mapping[str, Any]) -> dict[str, Any]:
+        from .economics import reconstruct_session_economics
+        from .results import derived_measurement_export
+        from .workbench import DecisionRecord, WorkbenchSession
+
+        reviewer = store._reviewer_artifact_for(self)
+        invoices = {
+            item["case_id"]: contract_from_dict("invoice_input", item["invoice"])
+            for item in reviewer.get("cases", ()) if isinstance(item, Mapping)
+        }
+        references = {case_id: ReferenceAnswer.from_dict(value) for case_id, value in answers.items()}
+        settings = dict((self.frozen_configuration or {}).get("economics", {}))
+        sessions: dict[str, WorkbenchSession] = {}
+        for workflow_id in ("manual", "agent-assisted"):
+            assignments = [item for item in self.assignments if item["workflow_id"] == workflow_id]
+            ordered = sorted(assignments, key=lambda item: (BLOCK_SEQUENCE.index(item["block_id"]), item["presentation_position"]))
+            case_ids = [item["case_id"] for item in ordered]
+            session = WorkbenchSession(
+                session_id=f"{self.run_id}-{workflow_id}", mode="evaluation",
+                case_ids=case_ids, presentation_order=case_ids, workflow_id=workflow_id,
+                settings=settings, configuration_sha256=self.frozen_configuration_sha256,
+            )
+            for case_id in case_ids:
+                terminal = self.terminal_cases[case_id]
+                evidence = terminal["evidence"]
+                status = terminal["terminal_status"]
+                workflow_output = dict(evidence.get("workflow_output") or {"processing_status": "failed"})
+                output = {
+                    "output": workflow_output,
+                    "reviewed_output": workflow_output,
+                    "source_invoice": contract_to_dict(invoices[case_id]),
+                    "events": list(evidence.get("events", ())),
+                    "execution_records": list(evidence.get("execution_records", ())),
+                    "terminal_status": status,
+                }
+                decision = terminal["decision"] or "technical_failure"
+                session.completed[case_id] = DecisionRecord(
+                    case_id, workflow_id, decision, terminal["locked_at_utc"], output,
+                    locked=True, evidence_sha256=terminal.get("evidence_sha256"),
+                )
+                if evidence.get("review_interval"):
+                    session.review_intervals[case_id] = [dict(evidence["review_interval"])]
+                if workflow_id == "agent-assisted":
+                    session.execution_attempts[case_id] = [
+                        {
+                            "attempt_id": attempt["attempt_id"],
+                            "attempt_sequence": attempt["attempt_sequence"],
+                            "status": "completed" if attempt["status"] == "completed" else "failed",
+                            "failure_reason": attempt.get("failure_reason"),
+                            "recovery_reason": attempt.get("recovery_reason"),
+                            "payload": {
+                                "execution_records": [attempt["provider_record"]] if attempt.get("provider_record") else [],
+                                "events": list(attempt.get("events", ())),
+                                "output": {"processing_status": "completed" if attempt["status"] == "completed" else "failed"},
+                            },
+                        }
+                        for attempt in evidence.get("execution_attempts", ())
+                    ]
+            sessions[workflow_id] = session
+        summaries = {key: reconstruct_session_economics(session, references, invoices) for key, session in sessions.items()}
+        measurements = {
+            key: derived_measurement_export(session, references, invoices)
+            for key, session in sessions.items()
+        }
+        return {"workflow_summaries": summaries, "derived_case_measurements": measurements}
 
     def _record_event(self, action: str, actor: str, payload: Mapping[str, Any], *, from_stage: str | None = None) -> None:
         event = {
@@ -455,6 +616,15 @@ class EvaluationStore:
         if self.path(record.run_id).exists():
             raise LifecycleError("evaluation run already exists")
         self.save(record)
+
+    def list_runs(self) -> tuple[EvaluationLifecycle, ...]:
+        records = []
+        for path in sorted(self.root.glob("run-*.lifecycle.json")):
+            if path.is_symlink():
+                raise LifecycleError("lifecycle state cannot be a symbolic link")
+            record = self.load(path.name.removesuffix(".lifecycle.json"))
+            records.append(record)
+        return tuple(records)
 
     def save(self, record: EvaluationLifecycle) -> None:
         path = self.path(record.run_id)
@@ -495,7 +665,7 @@ class EvaluationStore:
         assignment = record._next_assignment()
         if assignment is None:
             raise LifecycleError("there is no unsubmitted assigned case")
-        artifact = self._read_json(self.root / f"{record.run_id}.reviewer.json")
+        artifact = self._reviewer_artifact_for(record)
         for item in artifact.get("cases", ()):
             if isinstance(item, Mapping) and item.get("case_id") == assignment["case_id"]:
                 return dict(item)
@@ -504,23 +674,55 @@ class EvaluationStore:
     def references_after_release(self, record: EvaluationLifecycle) -> dict[str, Any]:
         if record.stage not in {LifecycleStage.RELEASED.value, LifecycleStage.VERIFIED.value, LifecycleStage.SCORED.value}:
             raise LifecycleError("reference answers are protected until authorized release")
-        return self._read_protected(record.run_id).get("reference_answers", {})
+        return self._protected_for(record).get("reference_answers", {})
 
-    def _write_bundle(self, run_id: str, protected: Mapping[str, Any], reviewer: Mapping[str, Any]) -> None:
-        paths = (self.root / f"{run_id}.protected.json", self.root / f"{run_id}.reviewer.json")
-        if any(path.exists() or path.is_symlink() for path in paths):
-            raise LifecycleError("generated artifact path already exists; refusing overwrite")
-        self._atomic_write(self.root / f"{run_id}.protected.json", dict(protected))
-        self._atomic_write(self.root / f"{run_id}.reviewer.json", dict(reviewer))
+    def _protected_for(self, record: EvaluationLifecycle) -> dict[str, Any]:
+        if not isinstance(record.protected_artifacts, Mapping) or not isinstance(record.protected_artifacts.get("protected"), Mapping):
+            raise LifecycleError("protected evaluation artifacts are unavailable or incomplete")
+        return dict(record.protected_artifacts["protected"])
 
-    def _write_score_export(self, run_id: str, score_export: Mapping[str, Any]) -> None:
-        path = self.root / f"{run_id}.scored.json"
-        if path.exists() or path.is_symlink():
-            raise LifecycleError("scored export already exists; refusing overwrite")
-        self._atomic_write(path, dict(score_export))
+    def _reviewer_artifact_for(self, record: EvaluationLifecycle) -> dict[str, Any]:
+        if not isinstance(record.protected_artifacts, Mapping) or not isinstance(record.protected_artifacts.get("reviewer"), Mapping):
+            raise LifecycleError("reviewer assignment artifact is unavailable or incomplete")
+        return dict(record.protected_artifacts["reviewer"])
 
-    def _read_protected(self, run_id: str) -> dict[str, Any]:
-        return self._read_json(self.root / f"{run_id}.protected.json")
+    def reproducibility_export(self, run_id: str) -> dict[str, Any]:
+        record = self.load(run_id)
+        if record.stage != LifecycleStage.SCORED.value or record.scored_export_payload is None:
+            raise LifecycleError("reproducibility export requires verified scoring")
+        if not record.protected_artifacts:
+            raise LifecycleError("sealed artifacts are missing")
+        return {
+            "export_version": "1.0",
+            "run_kind": record.run_kind,
+            "lifecycle": asdict(record),
+            "protected_artifacts": record.protected_artifacts,
+            "scored_results": record.scored_export_payload,
+            "custody_proven": False,
+        }
+
+    def pre_execution_commitment_export(self, run_id: str) -> dict[str, Any]:
+        record = self.load(run_id)
+        if record.stage not in {LifecycleStage.SEALED.value, LifecycleStage.COMMITTED.value, LifecycleStage.EXECUTING.value}:
+            raise LifecycleError("pre-execution commitment metadata is available only after a population is sealed")
+        if not record.commitment_metadata:
+            raise LifecycleError("sealed reference commitment metadata is missing")
+        return {
+            "export_version": "1.0",
+            "run_id": record.run_id,
+            "dataset_id": record.dataset_id,
+            "algorithm": record.commitment_metadata.get("algorithm"),
+            "reference_sha256": record.commitment_metadata.get("reference_sha256"),
+            "canonical_size": record.commitment_metadata.get("canonical_size"),
+            "source_sha256": record.commitment_metadata.get("source_sha256"),
+            "assignment_sha256": record.commitment_metadata.get("assignment_sha256"),
+            "manifest_sha256": record.commitment_metadata.get("manifest_sha256"),
+            "frozen_configuration_sha256": record.frozen_configuration_sha256,
+            "generator_version": record.commitment_metadata.get("generator_version"),
+            "artifact_class": record.run_kind,
+            "seed_hex": None,
+            "reference_answers": None,
+        }
 
     def _read_json(self, path: Path) -> dict[str, Any]:
         if path.is_symlink():
@@ -549,6 +751,63 @@ class EvaluationStore:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
+
+class EvaluationCoordinator:
+    """Single-file transaction coordinator for persisted lifecycle transitions.
+
+    Protected, reviewer, lifecycle, terminal, and scored evidence is stored in
+    one versioned JSON record. Each transition works on a detached snapshot;
+    a failed transition is discarded, and a stale revision cannot overwrite a
+    concurrent winner. The local file boundary is not independent custody.
+    """
+
+    _TRANSITIONS = {
+        "approve_decision", "freeze", "seal_population", "register_commitment",
+        "start_execution", "begin_assigned_case", "checkpoint_active_case",
+        "record_active_execution_attempt", "finish_active_execution_attempt", "close_interrupted_attempts",
+        "store_agent_candidate", "resume_active_case",
+        "mark_active_case_interrupted", "record_terminal_case",
+        "lock_execution", "authorize_reference_release", "verify_released_references",
+        "score_locked_cases",
+    }
+
+    def __init__(self, store: EvaluationStore, *, public_mode: bool = False) -> None:
+        self.store = store
+        self.public_mode = public_mode
+
+    def create_preparation(self, protocol_version: str, *, development_fixture: bool = False) -> EvaluationLifecycle:
+        if self.public_mode:
+            raise LifecycleError("public demonstration deployments cannot create evaluation lifecycle records")
+        record = EvaluationLifecycle.new(protocol_version, development_fixture=development_fixture)
+        self.store.create(record)
+        return self.store.load(record.run_id)
+
+    def transition(self, run_id: str, operation: str, **kwargs: Any) -> tuple[EvaluationLifecycle, Any]:
+        if self.public_mode:
+            raise LifecycleError("public demonstration deployments cannot advance evaluation lifecycle")
+        if operation not in self._TRANSITIONS:
+            raise LifecycleError("unsupported evaluation lifecycle transition")
+        current = self.store.load(run_id)
+        candidate = copy.deepcopy(current)
+        try:
+            if operation == "seal_population":
+                result = candidate.seal_population(kwargs.pop("population"), self.store, **kwargs)
+            elif operation == "verify_released_references":
+                result = candidate.verify_released_references(self.store, **kwargs)
+            elif operation == "score_locked_cases":
+                result = candidate.score_locked_cases(self.store, **kwargs)
+            elif operation == "approve_decision":
+                result = candidate.approve_decision(**kwargs)
+            else:
+                result = getattr(candidate, operation)(**kwargs)
+        except LifecycleError:
+            # Preserve an explicit failed commitment verification as evidence,
+            # while keeping scoring and stage advancement blocked.
+            if operation == "verify_released_references" and candidate.verification_record and candidate.verification_record.get("status") == "failed":
+                self.store.save(candidate)
+            raise
+        self.store.save(candidate)
+        return self.store.load(run_id), result
 
 def _validate_freeze_configuration(configuration: Mapping[str, Any]) -> None:
     required = (

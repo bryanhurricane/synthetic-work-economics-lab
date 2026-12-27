@@ -1,7 +1,7 @@
-"""Human-centered Streamlit workbench for the four authored practice invoices.
+"""Human-centered workbench for authored practice and evaluation readiness.
 
-The UI deliberately keeps evaluation disabled. Reference answers are used only
-by the practice Results view, after a workflow record has been submitted.
+Formal freeze and controlled execution remain gated by separate protocol
+authorization; this UI does not offer an unrestricted unlock.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from synthetic_work_economics.experiments.invoice_processing import (
     OllamaAgentExecutor, WorkflowOutput, WorkflowRun, EventLog, WorkbenchStore, contract_from_dict,
     contract_to_dict, derived_measurement_export, load_practice_invoices, load_practice_references, new_session,
     now_utc, reconstruct_session_results, scoring_explanation, summarize_batch, verify_session_evidence,
+    EvaluationCoordinator, EvaluationStore, LifecycleError, LifecycleStage, RESEARCH_DECISIONS,
     grounding_report_from_dict, validation_report_from_dict, validate_workflow_output, ground_workflow_output, sha256_commitment,
     workflow_cost,
 )
@@ -2331,6 +2332,121 @@ def _overview(st, workspaces: list[str]) -> None:
         st.markdown("- [Beyond the 40-Hour Workweek](https://www.linkedin.com/pulse/beyond-40-hour-workweek-bryan-hill-as0ie/)\n- [Trust Infrastructure](https://www.linkedin.com/pulse/trust-infrastructure-preserving-operational-legitimacy-bryan-hill-mpize/)\n- [Behavioral Integrity](https://www.linkedin.com/pulse/behavioral-integrity-governing-agents-learn-bryan-hill-yiaze/)\n- [From AI Capability to Organizational Practice](https://www.linkedin.com/pulse/from-ai-capability-organizational-practice-bryan-hill-nlpoe/)\n- [We're Preparing AI to Defend Us. Who's Preparing the People Supervising It?](https://www.linkedin.com/pulse/were-preparing-ai-defend-us-whos-people-supervising-bryan-hill-frnle/)")
 
 
+def _render_evaluation_workspace(st) -> None:
+    st.subheader("Controlled evaluation · readiness workspace")
+    if _public_mode() or _demonstration_only():
+        st.warning("Formal evaluation is unavailable in public and demonstration deployments.")
+        st.caption("These deployments cannot create or advance evaluation lifecycle records.")
+        return
+    try:
+        store = EvaluationStore()
+        coordinator = EvaluationCoordinator(store)
+        runs = store.list_runs()
+    except (OSError, ValueError, LifecycleError) as exc:
+        st.error(f"Evaluation readiness records could not be read safely: {exc}")
+        return
+
+    if not runs:
+        st.info("No evaluation lifecycle record exists. The workspace is locked; creating a preparation record does not generate cases or approve research decisions.")
+        design = st.columns(4)
+        design[0].metric("Planned invoices", "24 unique synthetic cases")
+        design[1].metric("Matched workflows", "2 × 12 cases")
+        design[2].metric("Execution blocks", "4 ABBA blocks")
+        design[3].metric("Evaluation artifacts", "Not generated")
+        st.caption("Local storage is isolated at ~/.synthetic-work-economics-lab/evaluation.")
+        if st.button("Create preparation record", key="evaluation-create-preparation", type="primary"):
+            try:
+                protocol_path = Path(__file__).resolve().parent / "docs" / "experiment-protocol.md"
+                protocol_version = "experiment-protocol-sha256:" + hashlib.sha256(protocol_path.read_bytes()).hexdigest()
+                record = coordinator.create_preparation(protocol_version)
+                st.session_state["evaluation-selected-run"] = record.run_id
+                st.success("Preparation record created. No cases, seed, references, or commitment were generated.")
+                st.rerun()
+            except (OSError, ValueError, LifecycleError) as exc:
+                st.error(f"Preparation record was not created: {exc}")
+        return
+
+    selected_run = st.selectbox(
+        "Evaluation lifecycle record", [item.run_id for item in runs],
+        format_func=lambda run_id: next((f"{run_id} · {item.run_kind.replace('_', ' ')} · {item.stage.replace('_', ' ')}" for item in runs if item.run_id == run_id), run_id),
+        key="evaluation-selected-run",
+    )
+    record = next(item for item in runs if item.run_id == selected_run)
+    readiness = record.readiness_issues()
+    progress = st.columns(4)
+    progress[0].metric("Lifecycle stage", record.stage.replace("_", " ").title())
+    progress[1].metric("Run class", "Development fixture" if record.run_kind == "development_fixture" else "Formal evaluation")
+    progress[2].metric("Terminal cases", f"{len(record.terminal_cases)} / 24")
+    next_assignment = record._next_assignment()
+    progress[3].metric("Next block", next_assignment["block_id"] if next_assignment else ("Complete" if record.assignments else "Not generated"))
+    if record.active_case:
+        st.info(f"Active assignment: {record.active_case['block_id']} · {record.active_case['workflow_id']} · {record.active_case['case_id']} · {record.active_case['status']}")
+    if record.commitment_metadata and record.stage in {
+        LifecycleStage.SEALED.value, LifecycleStage.COMMITTED.value, LifecycleStage.EXECUTING.value,
+        LifecycleStage.LOCKED.value, LifecycleStage.RELEASED.value, LifecycleStage.VERIFIED.value,
+        LifecycleStage.SCORED.value,
+    }:
+        commitment = store.pre_execution_commitment_export(record.run_id)
+        st.download_button(
+            "Download pre-execution commitment metadata",
+            data=json.dumps(commitment, sort_keys=True, indent=2),
+            file_name=f"{record.run_id}-commitment-metadata.json",
+            mime="application/json", key=f"evaluation-commitment-export-{record.run_id}",
+        )
+    if record.stage == LifecycleStage.SCORED.value:
+        export = store.reproducibility_export(record.run_id)
+        st.download_button(
+            "Download scored reproducibility package",
+            data=json.dumps(export, sort_keys=True, indent=2),
+            file_name=f"{record.run_id}-reproducibility.json",
+            mime="application/json", key=f"evaluation-reproducibility-export-{record.run_id}",
+        )
+        if record.scored_export_payload:
+            summaries = record.scored_export_payload.get("economic_reconstruction", {}).get("workflow_summaries", {})
+            for workflow_id, summary in summaries.items():
+                st.markdown(f"#### {workflow_id.replace('-', ' ').title()} reconstruction")
+                st.json({key: summary.get(key) for key in (
+                    "case_count", "cases_attempted", "completed_dispositions", "technical_failure_count",
+                    "attempt_count", "correctly_accepted_count", "correctly_dispositioned_count",
+                    "active_human_effort_ms", "known_cost_subtotal", "total_workflow_cost",
+                    "cost_per_correctly_dispositioned", "cost_complete", "financial_exposure_status",
+                )})
+
+    if readiness:
+        st.markdown("#### Researcher decisions still required")
+        st.caption("A saved approval records your decision and evidence. It does not imply the application or protocol approved the methodology.")
+        st.dataframe(
+            [{"Decision": name.replace("_", " ").title(), "Status": "Approved" if record.approvals.get(name, {}).get("approved") is True else "No-go" if name in record.approvals else "Pending"} for name in RESEARCH_DECISIONS],
+            hide_index=True,
+        )
+        st.markdown("#### Record one researcher decision")
+        decision_id = st.selectbox("Decision to record", RESEARCH_DECISIONS, format_func=lambda value: value.replace("_", " ").title(), key=f"evaluation-decision-{record.run_id}")
+        prior = record.approvals.get(decision_id, {})
+        verdict = st.selectbox("Researcher decision", ["Pending", "Approve", "No-go"], index=1 if prior.get("approved") is True else 2 if prior.get("approved") is False else 0, key=f"evaluation-verdict-{record.run_id}-{decision_id}")
+        actor = st.text_input("Researcher name", key=f"evaluation-actor-{record.run_id}-{decision_id}")
+        rationale = st.text_area("Rationale and scope", key=f"evaluation-rationale-{record.run_id}-{decision_id}")
+        evidence_locator = st.text_input("Evidence or decision record locator", key=f"evaluation-evidence-{record.run_id}-{decision_id}")
+        can_save = bool(actor.strip() and rationale.strip() and evidence_locator.strip() and verdict in {"Approve", "No-go"})
+        if st.button("Save researcher decision", key=f"evaluation-save-decision-{record.run_id}-{decision_id}", disabled=not can_save):
+            try:
+                updated, _ = coordinator.transition(
+                    record.run_id, "approve_decision", decision=decision_id,
+                    actor=actor, approved=verdict == "Approve", rationale=rationale,
+                    evidence_locator=evidence_locator,
+                )
+                st.success(f"Decision recorded. {len(updated.readiness_issues())} readiness decisions remain.")
+                st.rerun()
+            except (ValueError, LifecycleError) as exc:
+                st.error(f"Decision was not saved: {exc}")
+    else:
+        st.success("All configured readiness decisions have been recorded as approved.")
+        st.info("Formal freeze, population generation, commitment publication, and controlled execution remain separate authorized steps and are not available from this workspace in this build.")
+
+    with st.expander("Lifecycle and artifact boundary", expanded=False):
+        st.write("Lifecycle, reviewer, protected, terminal, and scored data are stored in one restricted local record per run. SHA-256 verifies recorded bytes and relationships; it does not establish independent evaluator custody or prevent a local administrator from inspecting protected data.")
+        st.write("Before authorized release, this workspace does not display references, seed values, expected outcomes, category labels, or matching relationships. Public and demonstration deployments cannot create or advance evaluation lifecycle records.")
+
+
 def main() -> None:
     st = _st()
     st.set_page_config(page_title="Synthetic Work Economics", page_icon="SWE", layout="wide", menu_items={"About": "Synthetic Work Economics measures the cost of dependable, correctly dispositioned work."})
@@ -2399,17 +2515,7 @@ def main() -> None:
     elif mode == "Practice":
         _practice_mode(st, invoices)
     elif mode == "Evaluation (locked)":
-        st.subheader("Controlled evaluation · locked")
-        st.info("The evaluation population remains isolated until researcher readiness review and authorization are complete.")
-        design = st.columns(4)
-        design[0].metric("Planned invoices", "24 unique synthetic cases")
-        design[1].metric("Matched workflows", "2 × 12 cases")
-        design[2].metric("Execution blocks", "4")
-        design[3].metric("Evaluation artifacts", "Not generated")
-        st.markdown("#### Readiness gates")
-        st.write("Practice usability validation, researcher approval of the implementation, and explicit authorization under the governing protocol remain prerequisites. No freeze or milestone completion is claimed here.")
-        with st.expander("Artifact isolation"):
-            st.write("This application does not generate, load, expose, or execute evaluation invoices, seeds, assignments, manifests, reference answers, or commitments.")
+        _render_evaluation_workspace(st)
     elif mode == "Model Manager":
         _render_model_manager(st)
     else:

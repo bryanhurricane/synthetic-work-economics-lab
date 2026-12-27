@@ -27,6 +27,7 @@ from .contracts import (
 from .integrity import canonical_json_bytes, sha256_commitment
 from .matching import deterministic_match, matching_attributes_match
 from .practice import load_practice_invoices
+from .grounding import documents_match
 
 GENERATOR_VERSION = "swe-evaluation-generator-1"
 CATEGORY_PAIR_COUNTS = {
@@ -91,12 +92,14 @@ class GeneratedPopulation:
     manifest: DatasetManifest
     assignments: tuple[ReviewerAssignment, ...]
     commitment: CommitmentMetadata
+    artifact_class: str = "development_fixture"
 
     def _reviewer_artifact(self) -> dict[str, Any]:
         """Build the protected, all-case reviewer artifact for storage only."""
         cases = []
         for assignment in sorted(self.assignments, key=lambda item: (item.block_id, item.presentation_position)):
             cases.append({
+                "artifact_class": self.artifact_class,
                 "case_id": assignment.case_id,
                 "workflow_id": assignment.workflow_id,
                 "block_id": assignment.block_id,
@@ -116,6 +119,7 @@ class GeneratedPopulation:
         """Return seed, answers and protected assignment metadata for local storage."""
         return {
             "dataset_id": self.dataset_id,
+            "artifact_class": self.artifact_class,
             "seed_hex": self.seed_hex,
             "manifest": contract_to_dict(self.manifest),
             "reference_answers": {case_id: contract_to_dict(self.references[case_id]) for case_id in sorted(self.references)},
@@ -127,6 +131,7 @@ def _content_fingerprint(invoice: InvoiceInput) -> str:
     value = contract_to_dict(invoice)
     value.pop("case_id", None)
     value.pop("invoice_id", None)
+    value.pop("schema_version", None)
     return sha256_commitment(value)
 
 
@@ -134,6 +139,7 @@ def _recipe_fingerprint(payload: Mapping[str, Any]) -> str:
     value = copy.deepcopy(dict(payload))
     value.pop("case_id", None)
     value.pop("invoice_id", None)
+    value.pop("schema_version", None)
     return sha256_commitment(value)
 
 
@@ -175,6 +181,9 @@ def _validate_recipes(recipes: Sequence[EvaluationRecipe], practice_fingerprints
             raise ValueError("recipe category and matching metadata disagree")
         if recipe.matching_attributes.get("discrepancy_subtype") != recipe.discrepancy_subtype:
             raise ValueError("recipe discrepancy subtype and matching metadata disagree")
+        invoice = InvoiceInput.from_dict(recipe.source_invoice)
+        reference = ReferenceAnswer.from_dict({**dict(recipe.reference_answer), "case_id": "reference-completeness-check"})
+        validate_reference_completeness(invoice, reference)
     for pair_key, pair in pair_groups.items():
         left, right = pair
         if left.category != right.category or left.discrepancy_subtype != right.discrepancy_subtype:
@@ -195,13 +204,68 @@ def _validate_recipes(recipes: Sequence[EvaluationRecipe], practice_fingerprints
             raise ValueError(f"matched recipe {pair_key!r} fails the configured matching criteria")
 
 
+def validate_reference_completeness(invoice: InvoiceInput, reference: ReferenceAnswer) -> None:
+    """Independently require authored references to cover every source field.
+
+    This checks source/reference parity only; it does not author or repair a
+    reference. Numeric and supporting-document equivalence follows the same
+    documented normalization used by source-grounding comparisons.
+    """
+    expected: dict[str, Any] = {
+        "supplier.name": invoice.supplier.get("name"),
+        "invoice_id": invoice.invoice_id,
+        "invoice_date": invoice.invoice_date,
+        "due_date": invoice.due_date,
+        "line_items": len(invoice.line_items),
+        "subtotal": invoice.subtotal,
+        "tax": invoice.tax,
+        "total": invoice.total,
+        "currency": invoice.currency,
+        "purchase_order_id": invoice.purchase_order_id,
+        "supporting_documents": list(invoice.supporting_documents),
+    }
+    for index, line in enumerate(invoice.line_items):
+        prefix = f"line_items[{index}]"
+        for field_name in ("description", "quantity", "unit_price", "amount", "item_id", "ordered_quantity", "shipment_quantity", "ambiguous"):
+            expected[f"{prefix}.{field_name}"] = getattr(line, field_name)
+    actual = reference.expected_source_values
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    if missing or extra:
+        raise ValueError(f"reference source-value coverage mismatch; missing={missing}, extra={extra}")
+    for name, source_value in expected.items():
+        reference_value = actual[name]
+        if name == "supporting_documents":
+            matches = documents_match(source_value, reference_value)
+        elif name in {"subtotal", "tax", "total"} or name.endswith((".quantity", ".unit_price", ".amount", ".ordered_quantity", ".shipment_quantity")):
+            try:
+                matches = (None if source_value is None else Decimal(str(source_value))) == (None if reference_value is None else Decimal(str(reference_value)))
+            except Exception:
+                matches = False
+        else:
+            matches = source_value == reference_value
+        if not matches:
+            raise ValueError(f"reference value for {name!r} does not match independently authored source expectation")
+    for conditional in ("due_date", "purchase_order_id", "supporting_documents"):
+        state = reference.field_classifications.get(conditional)
+        if state is None or state.classification.value != "conditionally_required":
+            raise ValueError(f"reference must explicitly classify conditional applicability for {conditional}")
+        source_value = expected[conditional]
+        source_present = source_value is not None and source_value != [] and source_value != ""
+        if source_present and state.applicability.value != "applicable":
+            raise ValueError(f"reference cannot waive source-present conditional field {conditional}")
+
+
 def _generate_population(
     recipes: Sequence[EvaluationRecipe],
     seed: bytes,
     *,
     frozen_configuration_sha256: str,
     practice_fingerprints: set[str],
+    artifact_class: str,
 ) -> GeneratedPopulation:
+    if artifact_class not in {"formal_evaluation", "development_fixture"}:
+        raise ValueError("unknown population artifact class")
     if len(seed) < 16:
         raise ValueError("generator seed must contain at least 128 bits")
     if not frozen_configuration_sha256:
@@ -298,6 +362,7 @@ def _generate_population(
         block_assignment=block_assignment, presentation_order=presentation_order,
         generation_metadata={
             "generator_version": GENERATOR_VERSION,
+            "artifact_class": artifact_class,
             "seed_sha256": hashlib.sha256(seed).hexdigest(),
             "frozen_configuration_sha256": frozen_configuration_sha256,
             "matching_policy_status": "requires_approved_freeze",
@@ -325,7 +390,7 @@ def _generate_population(
         frozen_configuration_sha256=frozen_configuration_sha256,
         generator_version=GENERATOR_VERSION,
     )
-    return GeneratedPopulation(manifest.dataset_id, seed.hex(), invoices, references, manifest, assignments, commitment)
+    return GeneratedPopulation(manifest.dataset_id, seed.hex(), invoices, references, manifest, assignments, commitment, artifact_class)
 
 
 def generate_authorized_population(
@@ -342,6 +407,8 @@ def generate_authorized_population(
     """
     from .evaluation_lifecycle import LifecycleError, LifecycleStage
 
+    if lifecycle.run_kind != "formal_evaluation":
+        raise LifecycleError("formal generation cannot run under a development-fixture lifecycle")
     if lifecycle.stage != LifecycleStage.FROZEN.value or lifecycle.readiness_issues():
         raise LifecycleError("formal generation requires a researcher-approved frozen lifecycle")
     if not lifecycle.frozen_configuration_sha256:
@@ -353,6 +420,7 @@ def generate_authorized_population(
     return _generate_population(
         recipes, secrets.token_bytes(32), frozen_configuration_sha256=lifecycle.frozen_configuration_sha256,
         practice_fingerprints=practice_fingerprints,
+        artifact_class="formal_evaluation",
     )
 
 
@@ -373,4 +441,5 @@ def generate_development_fixture_population(
     return _generate_population(
         recipes, development_seed, frozen_configuration_sha256=frozen_configuration_sha256,
         practice_fingerprints=practice_fingerprints,
+        artifact_class="development_fixture",
     )

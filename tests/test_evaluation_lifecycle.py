@@ -62,7 +62,7 @@ def test_fresh_lifecycle_is_locked_and_cannot_generate_or_execute(tmp_path):
 
 def test_development_lifecycle_gates_storage_reviewer_access_and_release(tmp_path):
     store = EvaluationStore(tmp_path / "protected")
-    lifecycle = EvaluationLifecycle.new("development-protocol")
+    lifecycle = EvaluationLifecycle.new("development-protocol", development_fixture=True)
     store.create(lifecycle)
     for decision in RESEARCH_DECISIONS:
         lifecycle.approve_decision(
@@ -73,11 +73,10 @@ def test_development_lifecycle_gates_storage_reviewer_access_and_release(tmp_pat
     config = _configuration()
     config_hash = lifecycle.freeze(config, actor="fixture researcher", explicit_confirmation=f"FREEZE {lifecycle.run_id}")
     store.save(lifecycle)
-    population = generate_development_fixture_population(_development_recipes(), development_seed=b"lifecycle-development-seed")
-    # Development fixtures have a distinct configuration label, so bind their
-    # commitment to this test-only frozen record before exercising storage.
-    from dataclasses import replace
-    population = replace(population, commitment=replace(population.commitment, frozen_configuration_sha256=config_hash))
+    population = generate_development_fixture_population(
+        _development_recipes(), development_seed=b"lifecycle-development-seed",
+        frozen_configuration_sha256=config_hash,
+    )
     lifecycle.seal_population(population, store, actor="fixture researcher")
     store.save(lifecycle)
     lifecycle.register_commitment(
@@ -104,12 +103,16 @@ def test_development_lifecycle_gates_storage_reviewer_access_and_release(tmp_pat
             case_id=assignment["case_id"], workflow_id=assignment["workflow_id"], block_id=assignment["block_id"],
             actor="fixture researcher", current_configuration_sha256=config_hash,
         )
-        evidence = {}
+        evidence = {"events": [{
+            "case_id": assignment["case_id"], "workflow_id": assignment["workflow_id"],
+            "event_type": "failure_handled", "timestamp_utc": "2026-12-27T00:00:00Z",
+        }]}
         if assignment["workflow_id"] == "agent-assisted":
-            evidence["execution_attempts"] = [{
+            lifecycle.record_active_execution_attempt({
                 "attempt_id": f"fixture-attempt-{expected_index}", "attempt_sequence": 1,
                 "status": "timeout", "model_digest": "model-digest",
-            }]
+            }, actor="fixture researcher")
+            lifecycle.resume_active_case(actor="fixture researcher", current_configuration_sha256=config_hash)
         lifecycle.record_terminal_case(
             case_id=assignment["case_id"], workflow_id=assignment["workflow_id"], block_id=assignment["block_id"],
             terminal_status="technical_failure", decision=None, evidence=evidence,

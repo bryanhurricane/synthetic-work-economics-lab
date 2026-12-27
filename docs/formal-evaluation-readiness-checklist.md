@@ -1,28 +1,28 @@
 # Formal evaluation readiness checklist
 
-**Status: not ready for formal evaluation.** Handoff 3A adds development-tested primitives only. No freeze, formal population, formal seed, answer key, commitment, or evaluation execution exists in this repository.
+**Status: not ready for formal evaluation.** Handoff 3A-R integrates a complete service-level lifecycle rehearsal using development-only fixtures and mocked providers. It does not authorize or perform formal freeze, generation, commitment publication, or execution.
 
-| Gate | Current status | Evidence / remaining work |
+| Gate | Status | Evidence / remaining work |
 | --- | --- | --- |
-| Protocol population and ABBA manifest | Implemented at contract level | `validate_evaluation_manifest`; development metadata tests |
-| Deterministic matching and stratified allocation | Development implementation | Reuses `matching.py`; criteria remain pending researcher approval |
-| Development-only generator validation | Implemented | `tests/test_evaluation_generation.py`; no formal recipes |
-| Ten-stage lifecycle primitives | Implemented with test fixture | `evaluation_lifecycle.py`; no researcher CLI/UI integration |
-| Protected local storage and delayed reference access | Primitive implemented | Temporary-directory integration test; local access is not independent custody |
-| Freeze configuration completeness | Partial | Shape/presence checks exist; actual settings collection and adapter enforcement are not integrated |
-| Controlled manual and agent execution | Not implemented | Must integrate current workflows, frozen assignment, evidence, retry and interruption policy |
-| Researcher Evaluation workspace | Not implemented | Streamlit workspace remains locked placeholder |
-| Reference completeness review | Not established | Requires independently authored complete references and independent positive/negative development validation |
-| Post-execution economics and reproducibility export | Not implemented | Existing scorer is called after release; full case/block/category/economic reconstruction is absent |
-| Independent custody and public commitment procedure | Not established | Local file permissions and hashes do not prove custody; no commitment was published |
-| Browser verification of stale completion label | Not established | Not reproduced by source inspection; browser rehearsal remains outstanding |
-| Researcher decisions | Pending | All 13 lifecycle decisions in `RESEARCH_DECISIONS` must receive documented evidence-backed approval/no-go |
+| 24-case lifecycle integration | Development rehearsal demonstrated | `tests/test_evaluation_runtime.py`; isolated temporary storage; mocked inference only. |
+| Generation and allocation | Development fixture validated | 24 cases, 12 pairs, two workflows, four six-case blocks; Handoff 3A-R's four-category composition conflicts with the current protocol's three top-level categories. Resolve before formal freeze. |
+| Complete authored references | Development source/reference parity checked | Missing source field, incorrect PO, and regular positive fixture checks; formal references do not exist. |
+| Lifecycle coordination and storage | Integrated locally | One atomic lifecycle record per transition; optimistic revision checks; local SHA-256 and permissions do not provide independent custody. |
+| Frozen configuration | Collection and execution checks integrated | Source/schema/prompt/model/runtime/settings/retry/economic evidence captured; no dependency lockfile; some runtime-confirmed settings can remain unavailable. |
+| Manual and agent workflow execution | Service-level routes demonstrated | Existing workflow classes, reviewer boundary, recovery, attempt evidence and terminal technical failure tested with mocked responses. GUI does not yet expose full case execution and finalization controls. |
+| Reference protection and release | Service-level gates demonstrated | Reviewer single-case access, pre-release export boundaries, locking, explicit release, commitment verification, scoring gate, and post-score package exercised. Local administrator can inspect local protected files. |
+| Economics and Results parity | Development reconstruction exercised | Existing Results and economics reconstruction produce fixture exports. Live provider/evidence conditions have not been verified. |
+| Researcher-facing Evaluation workspace | Preparation and decision recording integrated | Local UI creates preparation records and records evidence-backed decisions; public/demo deployments are blocked. Full lifecycle GUI actions remain unavailable. |
+| Browser and live-provider checks | Not verified | AppTest is automated application testing, not browser validation. No live Ollama run was performed in this handoff. |
+| Formal approvals | Pending | All 13 decisions in `RESEARCH_DECISIONS` need separate documented researcher decisions; protocol composition discrepancy also needs resolution. |
 
-## Prohibited until separate authorization
+## Before formal evaluation
 
-- Do not call `generate_authorized_population` with real recipes.
-- Do not provide evaluation recipes, generate an evaluation seed, or create the protected answer key.
-- Do not freeze configuration, register a real commitment, or start controlled execution.
-- Do not expose workflow comparisons or findings.
+- Resolve the protocol versus Handoff 3A-R category-composition discrepancy in the authoritative protocol.
+- Complete independent acceptance of the service lifecycle and UI limitations, including a real-browser operational rehearsal.
+- Decide whether the dependency snapshot is sufficient or provide a reproducible lock and environment record.
+- Establish independent custody, commitment publication, evaluator blinding, and interruption/recovery procedures.
+- Record all required methodology approvals with supporting evidence and independently verify actual model/runtime suitability.
+- Only after separate authorization, prepare and review a clean formal freeze candidate. Formal generation, seed creation, commitment publication, and controlled execution remain prohibited until then.
 
-The next step is independent acceptance review of the development implementation and the documented gaps. Formal execution remains blocked until researcher decisions are recorded and all missing operator, workflow, analysis, and custody integration is validated.
+This checklist describes readiness gates; it is not approval to begin evaluation.

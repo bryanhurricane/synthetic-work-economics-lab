@@ -9,6 +9,7 @@ from typing import Mapping
 from .contracts import Decision, EscalationReason, FinancialExposure, InvoiceInput, Outcome, ReferenceAnswer, WorkflowOutput
 
 BUSINESS_RULE_VERSION = "1.2"
+EXPOSURE_METHODOLOGY_VERSION = "maximum-material-variance-v1"
 CENT = Decimal("0.01")
 PO_THRESHOLD = Decimal("1000.00")
 
