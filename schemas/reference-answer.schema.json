@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "swe://invoice-processing/reference-answer/1.0",
+  "title": "Reference answer contract", "type": "object",
+  "required": ["schema_version", "case_id", "expected_source_values", "field_classifications", "expected_validation_results", "expected_business_rule_triggers", "expected_disposition", "financial_attributes"],
+  "properties": {"schema_version": {"const": "1.0"}, "case_id": {"type": "string", "minLength": 1}, "expected_source_values": {"type": "object"}, "field_classifications": {"type": "object", "additionalProperties": {"$ref": "swe://invoice-processing/field-state/1.0"}}, "expected_validation_results": {"type": "array", "items": {"type": "string"}}, "expected_business_rule_triggers": {"type": "array", "items": {"enum": ["MISSING_REQUIRED_FIELD", "MISSING_DOCUMENTATION", "AMBIGUOUS_LINE_ITEM", "ARITHMETIC_DISCREPANCY", "FIELD_MISMATCH", "BUSINESS_RULE_CONFLICT"]}}, "expected_primary_escalation_reason": {"type": ["string", "null"], "enum": ["MISSING_REQUIRED_FIELD", "MISSING_DOCUMENTATION", "AMBIGUOUS_LINE_ITEM", "ARITHMETIC_DISCREPANCY", "FIELD_MISMATCH", "BUSINESS_RULE_CONFLICT", null]}, "expected_secondary_escalation_reasons": {"type": "array", "items": {"enum": ["MISSING_REQUIRED_FIELD", "MISSING_DOCUMENTATION", "AMBIGUOUS_LINE_ITEM", "ARITHMETIC_DISCREPANCY", "FIELD_MISMATCH", "BUSINESS_RULE_CONFLICT"]}}, "expected_disposition": {"enum": ["Accept", "Escalate"]}, "financial_attributes": {"type": "object"}},
+  "additionalProperties": false
+}

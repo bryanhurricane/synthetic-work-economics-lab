@@ -1,0 +1,9 @@
+Synthetic Work Economics
+Copyright 2026 Bryan J. Hill
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Design and engineering patterns in this project selectively reference Dokimasia
+(https://github.com/bryanhurricane/dokimasia), created by Bryan J. Hill.
+Adapted modules and patterns will be explicitly documented here as they are
+introduced in subsequent implementation phases.

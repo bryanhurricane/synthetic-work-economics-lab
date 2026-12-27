@@ -1,0 +1,101 @@
+# Synthetic Work Economics Lab
+
+**From Generated Output to Accepted Work: A Small Experiment in the Economics of Agentic Workflows**
+
+This standalone laboratory explores when an agent-assisted workflow can produce dependable operational work more economically than a manual alternative. Its unit of interest is correctly dispositioned work: an invoice accepted when it is supportable, or escalated when it requires further review.
+
+Generated output, approved work, and correctly dispositioned work are different quantities. A fluent model response does not by itself establish that an invoice is correct, safe to approve, or economically valuable. The laboratory keeps extraction, deterministic validation, human disposition, reference scoring, measured effort, compute, and financial exposure visible as separate evidence.
+
+The research question remains open: **Under what conditions does an agent-assisted workflow produce dependable work more economically than a manual alternative?** The article is intended to follow authorized execution and analysis. This repository contains no experimental findings.
+
+## Quick start
+
+Python 3.11 or newer is required by the project metadata. Create and activate a virtual environment, then install the application and test dependencies:
+
+```bash
+python3 -m venv .venv
+```
+
+Activate it:
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+Install and start the workbench:
+
+```bash
+python -m pip install -e ".[dev,workbench]"
+streamlit run app.py
+```
+
+Open the local URL printed by Streamlit. Stop the server with **Ctrl+C** in its terminal. By default, session records are kept outside the repository at `~/.synthetic-work-economics/workbench`. Set `SWE_WORKBENCH_DIR` to choose another local directory. Do not put personal session records in this repository.
+
+## Explore the laboratory
+
+- **Overview** explains the research question, measurement boundaries, and workflow path.
+- **Economics Calculator** includes a published illustrative example, hypothetical workflow scenarios, sensitivity analysis, and read-only recorded-session analysis. Scenario exports are separate from session evidence.
+- **Demonstration** walks through authored synthetic invoices with prerecorded recommendations. It does not make a live model request.
+- **Practice** supports manual review and agent-assisted review. Both use the same source invoices and final Accept/Escalate boundary. A model recommendation is provisional; the human reviewer decides.
+- **Results** reconstructs recorded practice, including attempts, failures, recoveries, active human effort, costs, correctness, exposure, and evidence exports.
+- **Model Manager** can inspect the configured Ollama service and its installed models. Model installation and removal require explicit user action and are unavailable when the workbench's safety conditions are not met.
+- **Evaluation** remains locked. The practice fixtures are not the formal evaluation population.
+
+## Ollama and local models
+
+The Calculator, Overview, and prerecorded Demonstration work without Ollama. Agent-assisted Practice requires an Ollama service configured at `SWE_OLLAMA_BASE_URL`; the default is `http://localhost:11434`.
+
+Install Ollama using its [official downloads](https://ollama.com/download) and OS-specific instructions. The application does not install Ollama, start its service, or download models automatically. Use Model Manager or Ollama's own tools to manage a model only when you choose to do so. No model weights are included in this repository.
+
+Token prices and local compute allocations are optional economic assumptions. They are not provider invoices. Unknown telemetry remains unknown, and a configured zero remains distinct from an unavailable value.
+
+## Docker
+
+The repository includes a Dockerfile and a persistent `/data/workbench` volume. A basic local launch is:
+
+```bash
+docker build -t synthetic-work-economics-lab .
+docker run --rm -p 127.0.0.1:8501:8501 \
+  -v swe-workbench:/data/workbench \
+  -e SWE_OLLAMA_BASE_URL=http://host.docker.internal:11434 \
+  synthetic-work-economics-lab
+```
+
+Docker Desktop provides `host.docker.internal` on macOS and Windows. On Linux, host access may require `--add-host=host.docker.internal:host-gateway`. Ollama runs separately from this container. Docker execution and ARM64 deployment are **documented but not verified in this extraction**; check the deployment and hardware-specific prerequisites before relying on them.
+
+## Research method and boundaries
+
+Practice is for workflow exploration, interface validation, and local measurement. It does not estimate human performance or establish comparative model capability. The controlled protocol describes a planned 24-invoice population, 12 cases per workflow, category composition, matching, execution order, scoring, and evidence safeguards. No evaluation invoices, seed, answer key, assignments, or commitment are included here.
+
+The implementation keeps distinct measures for:
+
+- Extracted and final material-field correctness.
+- Deterministic validation and source grounding.
+- Accept/Escalate disposition correctness, including correct escalation.
+- Verification effectiveness and behavioral findings.
+- Human effort, provider execution, tokens, duration, and inference-cost completeness.
+- Workflow cost, cost per outcome, and financial exposure.
+
+Reference agreement is not independent operational assurance. Financial exposure is reported separately from workflow cost and is not realized loss. The behavioral materiality criteria and selected matching/configuration decisions remain subject to researcher approval. No methodological freeze has been declared.
+
+See [the pre-execution experiment protocol](docs/experiment-protocol.md) for the governing design. See [the lab architecture](docs/architecture.md), [economic measurement guide](docs/economics.md), and [deployment guide](docs/deployment.md) for implementation and operating details.
+
+## Reproducibility and contributions
+
+Run the complete automated suite with:
+
+```bash
+python -m pytest -q
+```
+
+The suite uses synthetic fixtures and mocked provider responses. Passing tests are software checks, not live-model validation or controlled experimental results. Session evidence can be downloaded from Results; inspect the source session and its assumptions before interpreting a derived export.
+
+Defect reports and proposed changes should include a reproducible synthetic case, expected behavior, observed behavior, and the relevant measurement or safety boundary. Proposals for alternative safeguards, models, and experimental configurations are welcome, but changes to scoring, matching, or behavioral materiality require researcher review before they are treated as protocol decisions.
+
+## License and citation
+
+The software is licensed under Apache 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Citation metadata is in [CITATION.cff](CITATION.cff). No DOI is assigned.

@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "swe://invoice-processing/event-log/1.0",
+  "title": "Event log contract",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "case_id",
+    "workflow_id",
+    "event_type",
+    "timestamp_utc"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "case_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workflow_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "input_received",
+        "extraction_completed",
+        "validation_completed",
+        "review_started",
+        "correction",
+        "verification",
+        "escalation",
+        "disposition",
+        "execution_error",
+        "model_execution_started",
+        "model_execution_completed",
+        "model_execution_failed",
+        "recommendation_recorded",
+        "human_review_started",
+        "human_verification",
+        "final_disposition",
+        "case_completed",
+        "failure_handled",
+        "deterministic_validation",
+        "source_grounding"
+      ]
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "processing_duration_ms": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+(\\.[0-9]+)?$"
+    },
+    "active_human_effort_ms": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+(\\.[0-9]+)?$"
+    },
+    "model_execution_duration_ms": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+(\\.[0-9]+)?$"
+    },
+    "input_tokens": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "output_tokens": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "inference_cost": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+(\\.[0-9]+)?$"
+    },
+    "retry_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "corrections": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "validation_corrections": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "disposition_changes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "escalation_reason_changes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "verification_events": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "escalation_events": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "final_disposition": {
+      "enum": [
+        "Accept",
+        "Escalate",
+        null
+      ]
+    },
+    "scored_outcome": {
+      "enum": [
+        "correctly_accepted",
+        "correctly_escalated",
+        "incorrectly_accepted",
+        "incorrectly_escalated",
+        null
+      ]
+    }
+  },
+  "additionalProperties": false
+}

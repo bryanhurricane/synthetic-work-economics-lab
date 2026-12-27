@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "synthetic-work-economics-lab"
+version = "0.1.0"
+description = "Standalone practice laboratory for measuring the economics of dependable invoice-processing work."
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+  {name = "Bryan J. Hill"}
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "jsonschema>=4.23,<5",
+]
+workbench = [
+  "streamlit>=1.38,<2",
+  "jsonschema>=4.23,<5",
+]
+
+[project.scripts]
+swe = "synthetic_work_economics.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

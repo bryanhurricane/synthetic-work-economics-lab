@@ -1,0 +1,92 @@
+{
+  "schema_version": "1.0",
+  "case_id": "practice-003",
+  "expected_source_values": {
+    "line_items[0].ambiguous": false,
+    "supplier.name": "Summit Industrial",
+    "invoice_id": "SI-3003",
+    "invoice_date": "2026-12-03",
+    "line_items": 1,
+    "line_items[0].description": "Replacement motor",
+    "line_items[0].quantity": "2",
+    "line_items[0].unit_price": "250.00",
+    "line_items[0].amount": "500.00",
+    "subtotal": "500.00",
+    "tax": "100.00",
+    "total": "650.00",
+    "currency": "USD",
+    "purchase_order_id": null
+  },
+  "field_classifications": {
+    "line_items[0].ambiguous": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "supplier.name": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "invoice_id": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "invoice_date": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "line_items": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "line_items[0].description": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "line_items[0].quantity": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "line_items[0].unit_price": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "line_items[0].amount": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "subtotal": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "tax": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "total": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "currency": {
+      "classification": "required",
+      "applicability": "applicable"
+    },
+    "purchase_order_id": {
+      "classification": "conditionally_required",
+      "applicability": "waived",
+      "reason": "Controlled $1,000 threshold does not apply"
+    }
+  },
+  "expected_validation_results": [
+    "ARITHMETIC_DISCREPANCY"
+  ],
+  "expected_business_rule_triggers": [
+    "ARITHMETIC_DISCREPANCY"
+  ],
+  "expected_primary_escalation_reason": "ARITHMETIC_DISCREPANCY",
+  "expected_secondary_escalation_reasons": [],
+  "expected_disposition": "Escalate",
+  "financial_attributes": {
+    "invoice_total_value": "650.00",
+    "identified_discrepancy_amount": "50.00"
+  }
+}

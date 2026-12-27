@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "swe://invoice-processing/field-state/1.0",
+  "title": "Shared field classification state",
+  "type": "object",
+  "required": ["classification", "applicability"],
+  "properties": {
+    "classification": {"enum": ["required", "conditionally_required"]},
+    "applicability": {"enum": ["applicable", "waived"]},
+    "extracted": {}, "validated": {}, "unresolved": {}, "reviewer_modified": {}, "reviewer_modified_set": {"type": "boolean"}, "reason": {"type": ["string", "null"]}
+  },
+  "additionalProperties": false
+}

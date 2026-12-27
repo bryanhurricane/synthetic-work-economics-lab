@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0",
+  "case_id": "practice-001",
+  "supplier": {"name": "Northwind Components"},
+  "invoice_id": "NW-1001",
+  "invoice_date": "2026-12-01",
+  "line_items": [{"item_id": "bolt", "description": "Steel bolts", "quantity": "10", "unit_price": "12.00", "amount": "120.00"}],
+  "subtotal": "120.00", "tax": "24.00", "total": "144.00", "currency": "USD"
+}

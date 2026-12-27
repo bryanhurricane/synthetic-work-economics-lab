@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0",
+  "case_id": "practice-002",
+  "supplier": {"name": "Harbor Office Supply"},
+  "invoice_id": "HOS-2002",
+  "invoice_date": "2026-12-02",
+  "line_items": [{"item_id": "paper", "description": "Copy paper", "quantity": "5", "unit_price": "20.00", "amount": "100.00", "ordered_quantity": "8", "shipment_quantity": "5"}],
+  "subtotal": "100.00", "tax": "20.00", "total": "120.00", "currency": "USD",
+  "supporting_documents": [{"type": "partial_shipment", "line_items": [{"item_id": "paper", "shipment_quantity": "5"}]}]
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "swe://invoice-processing/invoice-input/1.0",
+  "title": "Invoice input contract",
+  "type": "object",
+  "required": ["schema_version", "case_id", "supplier", "invoice_id", "invoice_date", "line_items", "subtotal", "tax", "total", "currency"],
+  "properties": {
+    "schema_version": {"const": "1.0"}, "case_id": {"type": "string", "minLength": 1}, "supplier": {"type": "object"},
+    "invoice_id": {"type": ["string", "null"], "minLength": 1}, "invoice_date": {"type": ["string", "null"], "format": "date"}, "due_date": {"type": ["string", "null"], "format": "date"},
+    "line_items": {"type": "array", "items": {"type": "object", "required": ["description", "quantity", "unit_price", "amount"], "properties": {"description": {"type": ["string", "null"]}, "quantity": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]+)?$"}, "unit_price": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]{1,2})?$"}, "amount": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]{1,2})?$"}, "item_id": {"type": ["string", "null"]}, "ordered_quantity": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]+)?$"}, "shipment_quantity": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]+)?$"}, "ambiguous": {"type": "boolean"}}, "additionalProperties": false}},
+    "subtotal": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]{1,2})?$"}, "tax": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]{1,2})?$"}, "total": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]{1,2})?$"}, "currency": {"type": ["string", "null"], "pattern": "^[A-Z]{3}$"},
+    "purchase_order_id": {"type": ["string", "null"]}, "supporting_documents": {"type": "array", "items": {"type": "object"}}, "field_states": {"type": "object", "additionalProperties": {"$ref": "swe://invoice-processing/field-state/1.0"}}
+  },
+  "additionalProperties": false
+}

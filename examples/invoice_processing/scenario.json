@@ -1,0 +1,41 @@
+{
+  "scenario_id": "invoice-processing",
+  "scenario_version": "1.0",
+  "description": "Illustrative synthetic invoice-processing workload comparing manual processing with agent-assisted review and exception handling.",
+  "currency": "USD",
+  "workload_volume": 100,
+  "input_tokens_per_item": 1500,
+  "output_tokens_per_item": 350,
+  "hourly_labor_rate": "36",
+  "manual_processing_minutes": "8",
+  "agent_review_minutes": "2",
+  "exception_rate": "0.15",
+  "exception_handling_minutes": "8",
+  "correction_rate": "0",
+  "correction_minutes": "0",
+  "rework_rate": "0",
+  "rework_minutes": "0",
+  "platform_allocation": "40",
+  "exception_includes_correction": true,
+  "manual_outcomes": {
+    "generated": null,
+    "submitted": 100,
+    "reviewed": 100,
+    "accepted": 100,
+    "rejected": 0,
+    "corrected": 0,
+    "reworked": 0,
+    "accepted_established": true
+  },
+  "agent_outcomes": {
+    "generated": 100,
+    "submitted": 100,
+    "reviewed": 100,
+    "accepted": 100,
+    "rejected": 0,
+    "corrected": 15,
+    "reworked": 0,
+    "accepted_established": true
+  },
+  "notes": "Demonstration inputs only, not industry benchmarks or empirical findings. Assumes all 100 invoices ultimately reach acceptance after review and exception handling."
+}

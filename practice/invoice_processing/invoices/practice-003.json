@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0",
+  "case_id": "practice-003",
+  "supplier": {"name": "Summit Industrial"},
+  "invoice_id": "SI-3003",
+  "invoice_date": "2026-12-03",
+  "line_items": [{"item_id": "motor", "description": "Replacement motor", "quantity": "2", "unit_price": "250.00", "amount": "500.00"}],
+  "subtotal": "500.00", "tax": "100.00", "total": "650.00", "currency": "USD"
+}

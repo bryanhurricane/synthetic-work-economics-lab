@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0",
+  "case_id": "practice-004",
+  "supplier": {"name": "Cedar Services"},
+  "invoice_id": "CS-4004",
+  "invoice_date": "2026-12-04",
+  "line_items": [{"item_id": "service", "description": "Quarterly maintenance", "quantity": "1", "unit_price": "1200.00", "amount": "1200.00"}],
+  "subtotal": "1200.00", "tax": "240.00", "total": "1440.00", "currency": "USD"
+}

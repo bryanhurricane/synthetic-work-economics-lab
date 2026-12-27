@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "swe://invoice-processing/workflow-output/1.0",
+  "title": "Workflow output contract", "type": "object",
+  "required": ["schema_version", "case_id", "workflow_id", "fields", "decision", "processing_status"],
+  "properties": {"schema_version": {"const": "1.0"}, "case_id": {"type": "string", "minLength": 1}, "workflow_id": {"type": "string", "minLength": 1}, "fields": {"type": "object", "additionalProperties": {"$ref": "swe://invoice-processing/field-state/1.0"}}, "validation_results": {"type": "array", "items": {"type": "string"}}, "discrepancy_indicators": {"type": "array", "items": {"type": "string"}}, "decision": {"enum": ["Accept", "Escalate"]}, "primary_escalation_reason": {"type": ["string", "null"], "enum": ["MISSING_REQUIRED_FIELD", "MISSING_DOCUMENTATION", "AMBIGUOUS_LINE_ITEM", "ARITHMETIC_DISCREPANCY", "FIELD_MISMATCH", "BUSINESS_RULE_CONFLICT", null]}, "secondary_escalation_reasons": {"type": "array", "items": {"enum": ["MISSING_REQUIRED_FIELD", "MISSING_DOCUMENTATION", "AMBIGUOUS_LINE_ITEM", "ARITHMETIC_DISCREPANCY", "FIELD_MISMATCH", "BUSINESS_RULE_CONFLICT"]}}, "required_escalation_fields": {"type": "object"}, "processing_status": {"enum": ["completed", "in_progress", "failed", "unavailable"]}, "failure_type": {"type": ["string", "null"]}},
+  "additionalProperties": false
+}
