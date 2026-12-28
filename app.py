@@ -367,9 +367,22 @@ def _render_controlled_evaluation_case(st, coordinator: EvaluationCoordinator, s
         return
 
     st.markdown("#### Provisional model output · human disposition required")
-    with st.expander("Initial model checks and behavioral evidence", expanded=False):
-        candidate = record.active_case.get("agent_candidate", {})
-        st.json({"initial_validation": candidate.get("initial_validation"), "initial_grounding": candidate.get("initial_grounding"), "events": candidate.get("events")})
+    candidate = record.active_case.get("agent_candidate", {})
+    latest_attempt = attempts[-1] if attempts else None
+    initial_validation = validation_report_from_dict(candidate.get("initial_validation"))
+    initial_grounding = grounding_report_from_dict(candidate.get("initial_grounding"))
+    assessment = assess_initial_behavior(
+        view.invoice, view.provisional_output, initial_grounding, initial_validation,
+        attempt_id=latest_attempt.get("attempt_id") if latest_attempt else None,
+        model_identity=latest_attempt.get("model_name") if latest_attempt else None,
+    )
+    _render_recommendation(st, view.provisional_output, latest_attempt)
+    _render_behavioral_assessment(st, assessment)
+    with st.expander("Initial model output checks", expanded=True):
+        _render_grounding(st, initial_grounding, title="Source grounding of initial model output")
+        _render_deterministic_validation(st, initial_validation, title="Deterministic verification of initial model output")
+    with st.expander("Technical evidence · original execution events", expanded=False):
+        st.json({"events": candidate.get("events", ()), "initial_validation": candidate.get("initial_validation"), "initial_grounding": candidate.get("initial_grounding")})
     timing = _evaluation_review_timer(st, coordinator, store.load(record.run_id), actor or "evaluation workbench")
     if timing is None:
         return
@@ -1150,13 +1163,14 @@ def _render_recommendation(st, output: WorkflowOutput | None, record: Any = None
     cards = st.columns(3)
     cards[0].metric("Proposed disposition", output.decision.value)
     cards[1].metric("Primary reason", _reason_label(output.primary_escalation_reason.value) if output.primary_escalation_reason else "None")
-    cards[2].metric("Provider execution", getattr(record, "status", "Unavailable"))
+    provider_status = record.get("status") if isinstance(record, Mapping) else getattr(record, "status", None)
+    cards[2].metric("Provider execution", provider_status or "Unavailable")
     st.write("Model-reported validation:", ", ".join(_humanize_signal(value) for value in output.validation_results) or "No findings reported")
     st.write("Model-reported discrepancy signals:", ", ".join(_reason_label(value) if value in REASON_LABELS else value.replace("_", " ").capitalize() for value in output.discrepancy_indicators) or "No discrepancy reported")
     unresolved = output.required_escalation_fields.get("unresolved_fields", {})
     readable_unresolved = [name.replace("_", " ").replace(".", " · ").title() for name in unresolved]
     st.write("Model-identified fields needing review:", ", ".join(readable_unresolved) if readable_unresolved else "None reported")
-    with st.expander("Original model recommendation details"):
+    with st.expander("Technical evidence · original model output"):
         st.json(contract_to_dict(output))
 
 
@@ -1169,7 +1183,7 @@ def _render_deterministic_validation(st, report, *, title: str = "Deterministic 
         milliseconds = Decimal(str(report.duration_ms))
         duration = f"{(milliseconds / Decimal('1000')).quantize(Decimal('0.01'))} s" if milliseconds >= 1000 else f"{milliseconds.quantize(Decimal('0.1'))} ms"
         st.caption(f"Verification processing time: {duration}. Findings support review; they do not decide the final disposition.")
-        with st.expander("Validation values and rule evidence"):
+        with st.expander("Technical evidence · validation values and rules"):
             st.json({"checks": [{"name": check.name, "status": check.status, "reason_codes": check.reason_codes, "detail": check.detail} for check in report.checks], "values_used": {key: (str(value) if isinstance(value, Decimal) else value) for key, value in report.values_used.items()}, "triggered_rules": report.triggered_rules, "notes": report.notes, "deterministic_unsafe_to_accept": report.deterministic_unsafe_to_accept})
 
 
@@ -1189,10 +1203,38 @@ def _render_grounding(st, report, *, title: str = "Source grounding") -> None:
             index, field = name[len("line_items["):].split("].", 1)
             return f"Line {int(index) + 1} · {field.replace('_', ' ').title()}"
         return name.replace("_", " ").title()
+    finding_labels = {
+        "supported": "Supported", "not_applicable": "Not applicable",
+        "not_entered": "Not entered by reviewer", "missing": "Missing from review",
+        "unresolved": "Needs review", "unsupported": "Not supported by source",
+        "ambiguous": "Ambiguous in source", "source_unavailable": "Unavailable in source",
+    }
     relevant = [item for item in report.findings if item.status not in {"supported", "not_applicable"}]
-    if relevant:
-        rows = [{"Field": friendly(item.field_name), "Finding": {"not_entered": "Not entered by reviewer", "missing": "Missing from review", "unresolved": "Needs review", "unsupported": "Not supported by source", "ambiguous": "Ambiguous in source", "source_unavailable": "Unavailable in source"}.get(item.status, item.status.replace("_", " ").title()), "Details": item.detail} for item in relevant]
+
+    def readable_value(value: Any) -> str:
+        if value is None:
+            return "Not supplied"
+        if isinstance(value, Decimal):
+            return format(value, "f")
+        if isinstance(value, Mapping):
+            return "; ".join(
+                f"{str(key).replace('_', ' ').title()}: {readable_value(item)}"
+                for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+            ) or "No document details"
+        if isinstance(value, (list, tuple)):
+            return "; ".join(readable_value(item) for item in value) or "None"
+        return str(value)
+
+    if report.findings:
+        rows = [{
+            "Field": friendly(item.field_name),
+            "Status": finding_labels.get(item.status, item.status.replace("_", " ").title()),
+            "Source value": readable_value(item.source_value),
+            "Workflow value": readable_value(item.extracted_value),
+            "Explanation": item.detail,
+        } for item in report.findings]
         _dataframe(st, rows, hide_index=True)
+    if relevant:
         if any(item.status in {"unsupported", "ambiguous"} for item in relevant):
             st.warning("Some entered values conflict with or are ambiguous in the source. Review those rows before choosing a disposition.")
         elif any(item.status == "not_entered" for item in relevant):
@@ -1209,7 +1251,7 @@ def _render_grounding(st, report, *, title: str = "Source grounding") -> None:
         if isinstance(value, (tuple, list)):
             return [json_safe(item) for item in value]
         return value
-    with st.expander("Field-by-field grounding evidence"):
+    with st.expander("Technical evidence · field-by-field grounding values"):
         st.json({"duration_ms": str(report.duration_ms), "findings": [{"field": item.field_name, "status": item.status, "detail": item.detail, "source_value": json_safe(item.source_value), "workflow_value": json_safe(item.extracted_value)} for item in report.findings]})
 
 

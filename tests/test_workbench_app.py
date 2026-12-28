@@ -387,6 +387,9 @@ class WorkbenchApplicationTests(unittest.TestCase):
                 for key, value in entered.items():
                     rendered.text_input(key=key).set_value(value)
                 rendered.button(key=f"{prefix}-preview").click().run()
+                table_columns = [set(table.value.columns) for table in rendered.dataframe]
+                self.assertTrue(any({"Field", "Status", "Source value", "Workflow value", "Explanation"} <= columns for columns in table_columns))
+                self.assertTrue(any({"Verification check", "Status", "Explanation"} <= columns for columns in table_columns))
                 self.assertTrue(any("Submit disposition" == item.label for item in rendered.button))
                 self.assertIsNone(rendered.radio(key=f"{prefix}-disposition").value)
                 self.assertTrue(any("No disposition is selected" in item.value for item in rendered.caption))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from copy import deepcopy
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -468,6 +469,18 @@ def test_app_test_production_route_runs_timeout_recovery_and_final_disposition(t
 
     case = ControlledWorkflowRunner(coordinator).assigned_case(record.run_id)
     assert case.provisional_output is not None
+    candidate_record = store.load(record.run_id)
+    candidate_evidence = deepcopy(candidate_record.active_case["agent_candidate"])
+    attempts_before_review = deepcopy(candidate_record.active_case["execution_attempts"])
+    assert any("Agent recommendation (provisional)" in item.value for item in rendered.markdown)
+    assert any("Behavioral integrity evidence" in item.value for item in rendered.markdown)
+    assert any("No candidate material deviation detected" in item.value for item in rendered.success)
+    table_columns = [set(table.value.columns) for table in rendered.dataframe]
+    assert any({"Field", "Status", "Source value", "Workflow value", "Explanation"} <= columns for columns in table_columns)
+    assert any({"Verification check", "Status", "Explanation"} <= columns for columns in table_columns)
+    expander_labels = {item.label for item in rendered.get("expander")}
+    assert "Initial model output checks" in expander_labels
+    assert "Technical evidence · original execution events" in expander_labels
     prefix = f"evaluation-{record.run_id}-{case_id}-agent-review"
     rendered.button(key=f"controlled-review-timer:{record.run_id}:{case_id}-resume").click().run()
     rendered.button(key=f"{prefix}-preview").click().run()
@@ -477,7 +490,12 @@ def test_app_test_production_route_runs_timeout_recovery_and_final_disposition(t
         rendered.selectbox(key=f"{prefix}-reason").set_value(case.provisional_output.primary_escalation_reason.value).run()
     rendered.button(key=f"{prefix}-submit").click().run()
     assert not list(rendered.exception)
-    assert case_id in store.load(record.run_id).terminal_cases
+    persisted_after_review = store.load(record.run_id)
+    assert case_id in persisted_after_review.terminal_cases
+    final_evidence = persisted_after_review.terminal_cases[case_id]["evidence"]
+    assert final_evidence["initial_validation"] == candidate_evidence["initial_validation"]
+    assert final_evidence["initial_grounding"] == candidate_evidence["initial_grounding"]
+    assert final_evidence["execution_attempts"] == attempts_before_review
 
     # A second production-route case exercises explicit technical-failure closure.
     next_case_id = store.load(record.run_id)._next_assignment()["case_id"]
