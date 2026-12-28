@@ -1,6 +1,6 @@
 # Formal evaluation readiness checklist
 
-**Status: Pre-release software candidate; formal readiness is not established.** Cross-platform CI passed and an automated live-model development-fixture rehearsal completed. This rehearsal did not execute the formal experiment or produce formal findings. It did not access or modify the separate formal preparation record. No formal seed, population, answer key, or commitment is present in the repository.
+**Status: Published software release v0.1.0; formal readiness is not established.** Cross-platform CI passed and an automated live-model development-fixture rehearsal completed. This rehearsal did not execute the formal experiment or produce formal findings. It did not access or modify the separate formal preparation record. No formal seed, population, answer key, or commitment is present in the repository.
 
 | Gate | Current status | Evidence / remaining work |
 | --- | --- | --- |
