@@ -1,5 +1,6 @@
 """Application-level tests for the Streamlit workbench without requiring a server."""
 
+import json
 import sys
 from dataclasses import replace
 from tempfile import TemporaryDirectory
@@ -1491,6 +1492,78 @@ if reviewed is not None:
         self.assertEqual(item_id_finding.status, "supported")
         report, _ = validate_workflow_output(invoice, output)
         self.assertFalse(report.deterministic_unsafe_to_accept)
+
+
+def test_evaluation_decision_table_formats_structured_values_without_mutating_persisted_configuration(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from synthetic_work_economics.experiments.invoice_processing.evaluation_lifecycle import (
+        EvaluationLifecycle, RESEARCH_DECISIONS,
+    )
+
+    evaluations = tmp_path / "isolated-evaluation"
+    workbench = tmp_path / "isolated-workbench"
+    monkeypatch.setenv("SWE_EVALUATION_DIR", str(evaluations))
+    monkeypatch.setenv("SWE_WORKBENCH_DIR", str(workbench))
+    monkeypatch.setenv("SWE_PUBLIC_MODE", "0")
+    monkeypatch.setenv("SWE_DEMONSTRATION_ONLY", "0")
+    monkeypatch.setenv("SWE_OLLAMA_BASE_URL", "http://127.0.0.1:1")
+
+    store = app.EvaluationStore(evaluations)
+    record = EvaluationLifecycle.new("isolated-display-fixture")
+    store.create(record)
+    original = {
+        "timeout_seconds": 180,
+        "temperature": 0,
+        "seed": None,
+        "enabled": False,
+        "nested": {"ratio": 0.125, "optional": None},
+    }
+    record.approve_decision(
+        "request_and_runtime_configuration", actor="fixture researcher", approved=True,
+        rationale="UI serialization regression fixture", evidence_locator="test fixture only",
+        approved_value=original,
+    )
+    store.save(record)
+
+    # A new store instance models application restart and reads only this test's directory.
+    restored = app.EvaluationStore(evaluations).load(record.run_id)
+    assert restored.approvals["request_and_runtime_configuration"]["approved_value"] == original
+    assert type(restored.approvals["request_and_runtime_configuration"]["approved_value"]["timeout_seconds"]) is int
+    assert restored.approvals["request_and_runtime_configuration"]["approved_value"]["seed"] is None
+
+    rendered = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+    rendered.button(key="overview-open-evaluation-locked").click().run()
+    assert not list(rendered.exception), [item.value for item in rendered.exception]
+    decisions = next(table.value for table in rendered.dataframe if "Approved value" in table.value.columns)
+    row = decisions.loc[decisions["Decision"] == "Request And Runtime Configuration"].iloc[0]
+    assert row["Approved value"] == json.dumps(original, ensure_ascii=False, sort_keys=True)
+    assert row["Status"] == "Approved"
+    assert (decisions["Status"] == "Pending").any()
+
+    rendered.run()
+    decisions_after_rerun = next(table.value for table in rendered.dataframe if "Approved value" in table.value.columns)
+    restored_row = decisions_after_rerun.loc[
+        decisions_after_rerun["Decision"] == "Request And Runtime Configuration"
+    ].iloc[0]
+    assert restored_row["Approved value"] == row["Approved value"]
+    restored_again = app.EvaluationStore(evaluations).load(record.run_id)
+    raw_value = restored_again.approvals["request_and_runtime_configuration"]["approved_value"]
+    # Configuration review reads this structured mapping; display formatting is isolated to table rows.
+    assert isinstance(raw_value, dict)
+    assert raw_value["timeout_seconds"] == 180 and raw_value["nested"]["ratio"] == 0.125
+    assert raw_value["enabled"] is False and raw_value["nested"]["optional"] is None
+
+    completed = EvaluationLifecycle.new("completed-display-fixture")
+    for decision in RESEARCH_DECISIONS:
+        completed.approve_decision(
+            decision, actor="fixture researcher", approved=True,
+            rationale="display branch fixture", evidence_locator="test fixture only",
+            approved_value=original if decision == "request_and_runtime_configuration" else None,
+        )
+    completed_rows = app._research_decision_display_rows(completed, development_ui_run=False)
+    completed_row = next(item for item in completed_rows if item["Decision"] == "Request And Runtime Configuration")
+    assert completed_row["Approved value"] == json.dumps(original, ensure_ascii=False, sort_keys=True)
+    assert all(isinstance(value, str) for row in completed_rows for value in row.values())
 
 
 if __name__ == "__main__": unittest.main()

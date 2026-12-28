@@ -2776,6 +2776,36 @@ def _evaluation_run_classification(run_kind: str) -> str:
     return "Unrecognized lifecycle record"
 
 
+def _research_decision_display_rows(record, *, development_ui_run: bool) -> list[dict[str, str]]:
+    """Build scalar-only table rows without changing persisted approval values."""
+    rows = []
+    for name in RESEARCH_DECISIONS:
+        approval = record.approvals.get(name)
+        if approval is None:
+            approved_value = "Not recorded"
+            actor_time = "Not recorded"
+            status = "Pending"
+        else:
+            value = approval.get("approved_value")
+            approved_value = json.dumps(value, ensure_ascii=False, sort_keys=True) if value is not None else "null"
+            actor_time = f"{approval.get('actor', 'Unknown')} · {approval.get('recorded_at_utc', 'Unknown')}"
+            status = (
+                "Development fixture only" if development_ui_run
+                else "Approved" if approval.get("approved") is True
+                else "No-go"
+            )
+        rows.append({
+            "Decision": name.replace("_", " ").title(),
+            "Status": status,
+            "Proposed methodology": RESEARCH_DECISION_GUIDANCE[name]["proposal"],
+            "Operational consequence": RESEARCH_DECISION_GUIDANCE[name]["consequence"],
+            "Reference": RESEARCH_DECISION_GUIDANCE[name]["reference"],
+            "Approved value": approved_value,
+            "Actor / time": actor_time,
+        })
+    return rows
+
+
 def _render_evaluation_workspace(st) -> None:
     st.subheader("Controlled evaluation · readiness workspace")
     if _public_mode() or _demonstration_only():
@@ -2966,7 +2996,7 @@ def _render_evaluation_workspace(st) -> None:
         st.markdown("#### Researcher decisions still required")
         st.caption("A saved approval records your decision and evidence. It does not imply the application or protocol approved the methodology.")
         st.dataframe(
-            [{"Decision": name.replace("_", " ").title(), "Status": "Approved" if record.approvals.get(name, {}).get("approved") is True else "No-go" if name in record.approvals else "Pending", "Proposed methodology": RESEARCH_DECISION_GUIDANCE[name]["proposal"], "Operational consequence": RESEARCH_DECISION_GUIDANCE[name]["consequence"], "Reference": RESEARCH_DECISION_GUIDANCE[name]["reference"], "Approved value": record.approvals.get(name, {}).get("approved_value") or "Not recorded", "Actor / time": f"{record.approvals[name].get('actor', 'Unknown')} · {record.approvals[name].get('recorded_at_utc', 'Unknown')}" if name in record.approvals else "Not recorded"} for name in RESEARCH_DECISIONS],
+            _research_decision_display_rows(record, development_ui_run=development_ui_run),
             hide_index=True,
         )
         st.markdown("#### Record one researcher decision")
@@ -3005,7 +3035,7 @@ def _render_evaluation_workspace(st) -> None:
             st.success("All configured readiness decisions have been recorded as approved.")
         st.markdown("#### Researcher decision record")
         st.dataframe(
-            [{"Decision": name.replace("_", " ").title(), "Status": "Development fixture only" if development_ui_run else "Approved", "Proposed methodology": RESEARCH_DECISION_GUIDANCE[name]["proposal"], "Operational consequence": RESEARCH_DECISION_GUIDANCE[name]["consequence"], "Reference": RESEARCH_DECISION_GUIDANCE[name]["reference"], "Approved value": record.approvals.get(name, {}).get("approved_value") or "Not recorded", "Actor / time": f"{record.approvals[name].get('actor', 'Unknown')} · {record.approvals[name].get('recorded_at_utc', 'Unknown')}" if name in record.approvals else "Not recorded"} for name in RESEARCH_DECISIONS],
+            _research_decision_display_rows(record, development_ui_run=development_ui_run),
             hide_index=True,
         )
         if record.stage == LifecycleStage.READY.value:
