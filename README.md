@@ -106,6 +106,8 @@ Reference agreement is not independent operational assurance. Financial exposure
 
 See [the pre-execution experiment protocol](docs/experiment-protocol.md) for the governing design. See [the lab architecture](docs/architecture.md), [economic measurement guide](docs/economics.md), and [deployment guide](docs/deployment.md) for implementation and operating details.
 
+The [provider extension proposal](docs/provider-extension.md) discusses possible future hosted-model support. It is not implemented and is not part of the current experiment.
+
 For researcher preparation and reproducibility procedures, see the [formal evaluation readiness checklist](docs/formal-evaluation-readiness-checklist.md). The checklist does not authorize a formal run.
 
 ## Reproducibility and contributions
