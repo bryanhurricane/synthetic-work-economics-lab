@@ -147,4 +147,8 @@ Defect reports and proposed changes should include a reproducible synthetic case
 
 ## License and citation
 
-The software is licensed under Apache 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Citation metadata is in [CITATION.cff](CITATION.cff). No DOI is assigned.
+The software is licensed under Apache 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Citation metadata is in [CITATION.cff](CITATION.cff).
+
+**Recommended citation:** Hill, B. J. (2026). *Synthetic Work Economics Lab* (v0.1.0) [Software]. Zenodo. [https://doi.org/10.5281/zenodo.25718266](https://doi.org/10.5281/zenodo.25718266)
+
+The [version-specific Zenodo record](https://zenodo.org/records/25718266) archives v0.1.0. The [concept DOI](https://doi.org/10.5281/zenodo.25718265) resolves to the software's version family.

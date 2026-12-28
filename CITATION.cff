@@ -1,6 +1,9 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as follows."
 title: "Synthetic Work Economics Lab"
+version: v0.1.0
+date-released: 2026-12-28
+doi: 10.5281/zenodo.25718266
 type: software
 license: Apache-2.0
 authors:
