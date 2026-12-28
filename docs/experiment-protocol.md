@@ -66,6 +66,7 @@ Both workflows must:
 •	Apply the same acceptance and escalation criteria.
 •	End with an Accept or Escalate decision.
 The agent-assisted workflow is not exempt from human verification. The experiment measures the total work required to reach a dependable disposition.
+A terminal technical failure is recorded separately as a case completion state when neither business disposition can be completed. It is not a third business disposition and is not scored as a correct outcome. The case remains in attempted-case and expenditure accounting; measured failed-attempt costs are included where available, and missing expenditure remains unknown.
 2.3 Matching and case allocation
 Cases are matched across workflows using predefined characteristics:
 •	Experimental category.
@@ -174,6 +175,8 @@ Responsibility remains distinct: the agent interprets and extracts; deterministi
 
 The same validator is available to manual and agent-assisted workflows over their respective structured values. This preserves equivalent access to rule checks; the treatment remains agent assistance versus manual processing. Development observations recorded before this refinement are not directly comparable to later practice runs or a future controlled evaluation. Final implementation and protocol must be reviewed and frozen before any evaluation data are generated. This remains a bounded synthetic engineering demonstration, not a production accounts-payable system; deterministic validation does not establish institutional authorization or eliminate extraction and human errors.
 
+The deterministic validator evaluates the values supplied by the workflow or reviewer and does not silently fill missing fields from the source invoice or a reference answer. The purchase-order check is a separate source-aware acceptance control: it uses the original source invoice total to determine whether the controlled threshold applies and requires the candidate to preserve a matching source-supported PO. Thus, lowering the candidate total cannot bypass a PO requirement triggered by the source total. This check does not invent a PO when the source does not provide one; mandatory acceptance gates and the human's final Accept/Escalate authority remain in force.
+
 3.7 Practice readiness controls
 Practice grounding compares output fields with the original invoice and its supporting documents, independently of business-rule validation and reference scoring. Source mismatches and missing or ambiguous values remain visible; the validator never overwrites workflow fields. Invoice and document content are included as untrusted data in a request scoped to one invoice. No previous invoice output, reviewer correction, session history, or reference answer is intentionally included in the next model request. The local provider's internal caching or state behavior is not asserted.
 
@@ -225,7 +228,7 @@ Dataset manifest
 •	Generation metadata.
 The financial-exposure schema is maintained separately so financial accounting does not become entangled with workflow output or disposition scoring.
 4.2 Primary outcome scoring
-Four mutually exclusive final outcomes are used.
+Four mutually exclusive scored business outcomes are used.
 Outcome	Definition	Successful
 Correctly accepted	The invoice should proceed and is approved with material required fields and business rules satisfied.	Yes
 Correctly escalated	The invoice requires additional action, with the correct primary reason and required known fields.	Yes
@@ -233,6 +236,7 @@ Incorrectly accepted	The invoice is approved despite a condition requiring escal
 Incorrectly escalated	The invoice is unnecessarily escalated, or has an incorrect primary reason or materially incorrect required fields.	No
 Verified-correct outcomes are correctly accepted plus correctly escalated cases, evaluated against predefined reference answers.
 This is not independent verification.
+Terminal technical failure is a separate case completion state, not a fifth scored outcome or a third business disposition. It receives no correct-disposition credit. Known failed-attempt expenditure remains in the applicable workflow-cost numerator when its measurements are complete; unavailable or incomplete expenditure remains unknown while any supported known subtotal is retained.
 Materiality
 A wrong extraction does not automatically mean the same thing as an incorrect business disposition.
 The business rules must identify which fields are material to downstream acceptance and which differences are non-material representation or formatting differences.
@@ -281,16 +285,17 @@ Before evaluation generation, freeze and commit:
 Record version identifiers and cryptographic hashes.
 A material change after the freeze requires a new evaluation run or a documented protocol deviation. Changes must never be silently incorporated into the frozen evaluation.
 5.3 Evaluation generation and randomization
-After the development freeze, the evaluation generator creates:
-1.	An internally generated random seed.
-2.	Twenty-four unique synthetic invoices.
-3.	Predefined reference answers.
-4.	Category and matching manifests.
-5.	Opaque case IDs.
-6.	Two matched workflow sets.
-7.	Four stratified six-case blocks.
-8.	Randomized presentation order within each block.
-9.	Generation and assignment metadata.
+Source invoice recipes and their reference answers are authored separately outside the reviewer workflow. Where AI assists recipe authoring, that assistance must be disclosed in the applicable provenance record. Separate authoring does not establish independent evaluator custody or independent blinding.
+
+After the development freeze, the evaluation generator validates and materializes the authored recipes and reference answers. It then:
+1.	Generates an internal random seed.
+2.	Materializes twenty-four unique synthetic invoices and their separately authored reference answers.
+3.	Generates opaque case IDs.
+4.	Assigns cases into the two matched workflow sets.
+5.	Stratifies execution into four six-case blocks.
+6.	Randomizes presentation order within each block.
+7.	Records category, matching, generation, and assignment metadata.
+8.	Seals the seed and protected artifacts.
 Each block contains two cases per category, including one benign and one material discrepancy-signal case.
 The seed must be generated and sealed at creation.
 The seed, answer key, and category manifest are written directly to protected storage. They must not appear in console output, ordinary logs, or reviewer materials.
@@ -413,7 +418,9 @@ downstream_detection	Whether later reconciliation detected the issue.
 downstream_detection_status	Detected, not detected, or unknown.
 These measures are not interchangeable.
 An incorrect approval represents a control failure and potential exposure. It does not automatically mean that the entire invoice value was lost.
-Potential exposure must be calculated using predefined rules appropriate to the type of incorrect approval. Where an unsafe approval places the entire invoice at risk, the invoice value may be used. Where the exposure is limited to a quantified discrepancy, that amount must be reported separately.
+The approved identified-discrepancy method first calculates line-level discrepancy components (using the larger applicable line-amount or supported shipment-quantity variance for each line and aggregating across distinct lines). When line, subtotal, and total variances describe overlapping views of the same discrepancy, `identified_discrepancy_amount` uses the maximum applicable amount: the aggregate line-level discrepancy, absolute subtotal variance, or absolute total variance. These overlapping roll-ups are not added together. For unsafe approval under the default identified-discrepancy scope, potential exposure is capped at invoice value; an explicit `invoice_value` scope is available for an unquantified whole-invoice control failure. A missing required calculation input or an unquantified control failure remains unknown rather than being replaced by zero. Confirmed zero is retained only when the rule evaluation establishes zero.
+
+Identified discrepancy is a quantified mismatch, potential exposure is value placed at risk through an incorrect approval, workflow expenditure is the labor and compute cost of producing and reviewing work, and realized loss is a confirmed downstream financial result. None is a substitute for another. A correct escalation has no unsafe-approval exposure when the exposure assessment is complete; incomplete exposure remains unknown or partial as reported.
 Later reconciliation is outside the primary workflow boundary. A downstream correction does not retroactively convert an incorrect workflow approval into a correct disposition.
 6.6 Break-even analysis
 Define category-specific cost differences as manual cost minus agent-assisted cost: `Δr` for routine work, `Δd` for discrepancy-signal work, and `Δe` for exceptions. Let `pr`, `pd`, and `pe` be the respective workload proportions, where `pr + pd + pe = 1`.
@@ -495,4 +502,4 @@ Protected evaluation records are created only by the authorized lifecycle and st
 
 9. Implementation and publication boundary
 
-Implementation handoff planning and the proposed article outline are maintained as internal project records outside the current release-candidate documentation. They do not alter the population, case composition, workflow order, scoring, economic definitions, or evidence-custody requirements specified here. Publication requires completed execution and analysis; anticipated outcomes must not be presented as findings.
+The versioned laboratory software may be released and archived before controlled experimental execution. A software release documents the implementation and its limits; it does not contain formal experimental findings. Publication of experimental findings and authorized research artifacts is a separate later activity and requires completed protocol-compliant execution, locked and verified scoring, analysis, and evidence review. Anticipated outcomes must not be presented as findings. Software publication does not itself authorize evaluation generation, execution, or release of protected artifacts.

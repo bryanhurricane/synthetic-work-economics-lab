@@ -45,7 +45,7 @@ Install the exact locked workbench and test dependencies, install this source tr
 python -m pip install -r requirements-lock.txt
 python -m pip install --no-build-isolation --no-deps -e .
 python -m pip check
-streamlit run app.py
+python -m streamlit run app.py --server.address=127.0.0.1
 ```
 
 Open the local URL printed by Streamlit. Stop the server with **Ctrl+C** in its terminal. By default, session records are kept outside the repository at `~/.synthetic-work-economics-lab/workbench`, separate from the parent project's `~/.synthetic-work-economics/workbench` records. Set `SWE_WORKBENCH_DIR` to choose another local directory. The lab does not migrate or modify records in the parent project's directory. Do not put personal session records in this repository.
@@ -82,7 +82,7 @@ python -c "from synthetic_work_economics.experiments.invoice_processing.dependen
 
 The lock file digest and active environment match are included in a frozen-configuration candidate. A changed lock or installed package version blocks controlled execution. The lock was produced on macOS arm64 with CPython 3.13 and does not pin platform wheel hashes; cross-platform binary identity is not claimed.
 
-Current advisory status and the remaining Pillow limitation are documented in [Security and dependency status](docs/security.md).
+Current advisory status and the accepted local-release Pillow residual risk are documented in [Security and dependency status](docs/security.md) and the [risk register](RISK_REGISTER.md).
 
 ## Docker
 
@@ -96,7 +96,9 @@ docker run --rm -p 127.0.0.1:8501:8501 \
   synthetic-work-economics-lab
 ```
 
-Docker Desktop provides `host.docker.internal` on macOS and Windows. On Linux, host access may require `--add-host=host.docker.internal:host-gateway`. Ollama runs separately from this container. All nine CI matrix jobs for Python 3.11–3.13 on Linux, macOS, and Windows, plus the exact-lock CPython 3.13 / macOS job, passed for baseline commit [`89553d4`](https://github.com/bryanhurricane/synthetic-work-economics-lab/actions/runs/52232696218). Cross-platform wheel identity is not claimed. Docker runtime and ARM64 execution still require validation on the target platform.
+Docker Desktop provides `host.docker.internal` on macOS and Windows. On Linux, host access may require `--add-host=host.docker.internal:host-gateway`. Ollama runs separately from this container. The latest verified CI run before this documentation update, for baseline [`6862405`](https://github.com/bryanhurricane/synthetic-work-economics-lab/actions/runs/52297922493), passed all nine Python 3.11–3.13 Linux, macOS, and Windows matrix jobs and the separate exact-lock CPython 3.13/macOS job. Each ran the regression suite and compile checks; the lock job also verified the exact lock and dependency consistency. CI does not establish complete operational equivalence: native installation, browser behavior, Docker runtime, ARM64 execution, hardware behavior, and live-provider behavior have not been independently verified across every platform. Cross-platform wheel identity is not claimed.
+
+Local commands bind Streamlit to loopback. Publishing this source repository is not the same as operating a publicly accessible service. `SWE_PUBLIC_MODE` and `SWE_DEMONSTRATION_ONLY` are explicit application configuration flags and default off. `SWE_PUBLIC_MODE=1` selects the application's public-mode restrictions, including in-memory session handling, unavailable evaluation and model management, and an installed-model allowlist when `SWE_OLLAMA_ALLOWED_MODELS` is configured. `SWE_DEMONSTRATION_ONLY=1` makes Evaluation unavailable and removes Model Manager from the workspace navigation; it does not itself expose the app to a network or provide authentication. These flags are behavior switches, not a hosted-service security architecture. Any service accessible to other users needs separately designed and reviewed network, identity, authorization, tenant-isolation, storage, and operational controls. The accepted Pillow residual risk applies only to the intended local research software environment, not a publicly hosted or production service.
 
 ## Research method and boundaries
 
