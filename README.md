@@ -1,8 +1,10 @@
 # Synthetic Work Economics Lab
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25718265.svg)](https://doi.org/10.5281/zenodo.25718265)
+
 **From Generated Output to Accepted Work: A Small Experiment in the Economics of Agentic Workflows**
 
-> **Research status: Pre-release**
+> **Software release: v0.1.0 · Research status: No formal evaluation findings**
 >
 > This laboratory is an open, independently developed research environment for exploring the economics of dependable agent-assisted work. The practice workflows, illustrative calculator, and assurance mechanisms are available for exploration, reproduction, and community feedback.
 >
@@ -145,10 +147,12 @@ The suite uses synthetic fixtures and mocked provider responses. Passing tests a
 
 Defect reports and proposed changes should include a reproducible synthetic case, expected behavior, observed behavior, and the relevant measurement or safety boundary. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidance.
 
-## License and citation
+## How to cite
 
-The software is licensed under Apache 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Citation metadata is in [CITATION.cff](CITATION.cff).
+Hill, B. J. (2026). Synthetic Work Economics Lab (Version v0.1.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25718266
 
-**Recommended citation:** Hill, B. J. (2026). *Synthetic Work Economics Lab* ([v0.1.0](https://github.com/bryanhurricane/synthetic-work-economics-lab/tree/v0.1.0)) [Software]. Zenodo. [https://doi.org/10.5281/zenodo.25718266](https://doi.org/10.5281/zenodo.25718266)
+Citation metadata is in [CITATION.cff](CITATION.cff). The version-specific DOI above archives v0.1.0; the [concept DOI](https://doi.org/10.5281/zenodo.25718265) resolves to the software's version family.
 
-The [version-specific Zenodo record](https://zenodo.org/records/25718266) archives v0.1.0. The [concept DOI](https://doi.org/10.5281/zenodo.25718265) resolves to the software's version family.
+## License
+
+The software is licensed under Apache 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
