@@ -8,13 +8,20 @@
 >
 > The controlled experiment has not been executed, and this repository contains no formal experimental findings. An automated 24-case development-fixture rehearsal completed with live local Gemma 3 4B inference; it validated software workflow and lifecycle behavior, not human performance or comparative economics. Behavioral assessments were incomplete, reviewer timing was interrupted, and complete workflow economics remain unavailable. See the readiness checklist for the limits and remaining acceptance work.
 
-This standalone laboratory explores when an agent-assisted workflow can produce dependable operational work more economically than a manual alternative. Its unit of interest is correctly dispositioned work: an invoice accepted when it is supportable, or escalated when it requires further review.
+This initial software release provides the laboratory, practice workflows, and reproducibility tools. A later research-evidence release may follow only after authorized controlled execution and analysis; this software release does not contain or announce experimental findings.
 
-Generated output, approved work, and correctly dispositioned work are different quantities. A fluent model response does not by itself establish that an invoice is correct, safe to approve, or economically valuable. The laboratory keeps extraction, deterministic validation, human disposition, reference scoring, measured effort, compute, and financial exposure visible as separate evidence.
+The primary economic research question is: **Under what conditions does an agent-assisted workflow produce dependable work more economically than a manual alternative?** The open architectural research question is: **What level of model capability is sufficient to produce dependable outcomes within a specified assurance environment?** The laboratory supports investigation of both questions; neither has a finding asserted here.
 
-The research question remains open: **Under what conditions does an agent-assisted workflow produce dependable work more economically than a manual alternative?** The article is intended to follow authorized execution and analysis. This repository contains no experimental findings.
+The terms describe distinct stages and outcomes. A **generated output** is a model response, whether usable or not. An **approved invoice** is one receiving the human Accept disposition; this count does not imply correctness. A **correctly approved invoice** is an accepted invoice that post-submission reference scoring finds correct. A **correctly dispositioned invoice** is either a correctly approved invoice or a correctly escalated invoice. A fluent model response alone establishes none of these outcomes. The laboratory keeps extraction, deterministic validation, human disposition, reference scoring, measured effort, compute, and financial exposure visible as separate evidence.
 
 ## Quick start
+
+Clone the standalone repository and enter its directory:
+
+```bash
+git clone https://github.com/bryanhurricane/synthetic-work-economics-lab.git
+cd synthetic-work-economics-lab
+```
 
 The project metadata requires Python 3.11 or newer. GitHub Actions has validated the test and compile jobs on Python 3.11–3.13 across Linux, macOS, and Windows. The exact dependency lock was separately verified on CPython 3.13 / macOS; this does not establish identical binary wheels across platforms. Create and activate a virtual environment:
 
@@ -107,6 +114,18 @@ The implementation keeps distinct measures for:
 Reference agreement is not independent operational assurance. Financial exposure is reported separately from workflow cost and is not realized loss. The researcher reports completion of the thirteen methodology decisions; this development rehearsal did not access or verify their formal preparation records. Its own behavioral assessments remained incomplete. No methodological freeze has been declared.
 
 See [the pre-execution experiment protocol](docs/experiment-protocol.md) for the governing design. See [the lab architecture](docs/architecture.md), [economic measurement guide](docs/economics.md), and [deployment guide](docs/deployment.md) for implementation and operating details.
+
+## Visual tour
+
+The Overview and two-way heatmap images below show the current rendered application using synthetic illustrative data. They are software interface examples, not controlled findings.
+
+![Rendered Laboratory Overview showing the research question and measurement boundaries](docs/images/overview.png)
+
+*Laboratory Overview. Illustrative software interface; no experimental result is shown.*
+
+![Rendered two-way sensitivity heatmap with modeled outcome rate and review expenditure](docs/images/two-way-sensitivity-heatmap.png)
+
+*Two-way sensitivity heatmap. Scenario values are illustrative assumptions, not predictions or findings.*
 
 The [provider extension proposal](docs/provider-extension.md) discusses possible future hosted-model support. It is not implemented and is not part of the current experiment.
 

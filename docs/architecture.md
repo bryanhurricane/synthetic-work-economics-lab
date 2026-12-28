@@ -17,6 +17,28 @@ The manual and agent-assisted paths receive the same invoice and applicable supp
 
 The model does not see the practice reference answer and cannot submit a final disposition. A correct escalation is a successful disposition when the source or rules do not support dependable acceptance. Technical failure is preserved separately from business outcomes.
 
+```mermaid
+flowchart LR
+    S[Same synthetic source invoice] --> M[Manual extraction]
+    S --> A[Agent extraction and provisional recommendation]
+    M --> G[Source grounding]
+    A --> G
+    G --> V[Deterministic verification]
+    V --> H[Human review and explicit Accept or Escalate]
+    H --> L[Lock submitted decision and evidence]
+    L --> P[Post-submission reference scoring]
+```
+
+Both workflows receive the same source evidence and pass through the same grounding and deterministic verification controls. The reviewer retains final decision authority; reference scoring occurs only after submission.
+
+![Current rendered deterministic verification table and blocked Accept control for a synthetic invoice missing its required purchase order](images/deterministic-verification-blocked-approval.png)
+
+*Illustrative practice demonstration: the synthetic invoice exceeds the controlled purchase-order threshold, and the application blocks an unsafe Accept while the mandatory check remains unresolved.*
+
+![Current rendered practice after-action review showing two synthetic candidate behavioral findings retained as remediated after correction](images/remediated-behavioral-finding.png)
+
+*Development illustration from an isolated, hand-authored synthetic practice fixture; no provider executed this output. The candidate findings are shown as remediated after source-supported correction. This is not a model observation or controlled finding.*
+
 ## Evidence and cost reconstruction
 
 Execution records, event logs, reviewer intervals, and locked decisions are stored in local session files outside tracked source by default. Results and the recorded-session Calculator derive their counts and economics from shared reconstruction code. A case remains the outcome unit even when it contains multiple model executions. Unknown measurements remain unknown; scenario assumptions and evidence-derived costs are labeled separately.

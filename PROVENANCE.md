@@ -8,6 +8,10 @@
 - **Parent state at extraction:** clean working tree; `main` matched `origin/main` at the source commit.
 - **History:** this companion starts a new Git history. Parent `.git` metadata and commit history are not included.
 
+## Development assistance
+
+ChatGPT and Codex assisted with design, implementation, testing, documentation, and drafting, alongside other AI-assisted reviews. Bryan J. Hill is the author and remains responsible for research decisions, methodology, and interpretation. AI-assisted development and review do not constitute independent validation or experimental evidence.
+
 ## Included components
 
 - Streamlit application and the complete `synthetic_work_economics` package, including provider abstractions, Ollama management, economic calculations, reporting, invoice contracts, rules, grounding, scoring, behavioral evidence, measurement, and persistence.
