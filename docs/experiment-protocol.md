@@ -363,21 +363,22 @@ Fast approval alone does not establish poor verification. Verification effective
 Generation cost
 The computational cost required to produce agent output.
 Accepted-Outcome Cost
+\[
 \frac{\text{Total workflow cost}}
 {\text{Number of accepted invoices}}
-]
+\]
 The denominator includes incorrectly accepted invoices. This is intentional: they were operationally approved, even if later shown to be wrong.
 Escalations are dispositions, not acceptances, and are excluded from this denominator.
 Cost per correctly accepted outcome
-[
+\[
 \frac{\text{Total workflow cost}}
 {\text{Number of correctly accepted invoices}}
-]
+\]
 Cost per correctly dispositioned outcome
-[
+\[
 \frac{\text{Total workflow cost}}
 {\text{Correctly accepted + correctly escalated invoices}}
-]
+\]
 A zero denominator means the metric is undefined, not zero.
 Workflow cost boundary
 Include relevant:

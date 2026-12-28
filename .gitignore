@@ -16,3 +16,22 @@ workbench/
 .swe-workbench/
 *.sqlite*
 *.jsonl
+
+# Local evaluation records and protected researcher materials.
+/evaluation/
+/evaluation-storage/
+/.swe-evaluation/
+/.synthetic-work-economics-lab/evaluation/
+/.local-research/
+/local-research/
+/protected-research/
+/evaluation-recipes/
+/protected-recipes/
+
+# Temporary local development rehearsals and downloaded result packages.
+/.rehearsal/
+/rehearsal/
+/tmp/rehearsal-*/
+/swe-rehearsal-*/
+/swe-final-live-*/
+*reproducibility*.json

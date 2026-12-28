@@ -32,20 +32,24 @@
 - Replaced the broad parent README with standalone purpose, setup, workflow, methodology, reproducibility, and limitation guidance.
 - Added standalone architecture, economics, deployment, citation, and provenance documentation.
 - Tightened Git and Docker ignore rules for local data and secrets.
-- Application and test source are copied from the exact source commit without extraction-specific code changes.
+- At extraction, application and test source were copied from the exact source commit without extraction-specific code changes; subsequent standalone maintenance is recorded separately in Git history.
 - Subsequent standalone maintenance gave the lab a separate default session directory (`~/.synthetic-work-economics-lab/workbench`) and added a regression test; it does not read, migrate, or modify the parent's session directory.
 - This pre-release review added the research-status notice and contribution guidance. No scoring, economic formula, matching, or materiality rule changed.
 
 ## Historical baseline and current software validation
 
-The source commit passed 272 tests and 12 subtests in the parent repository. The 273-test companion count recorded before Handoff 3C is a historical snapshot. The Handoff 3C clean-environment suite passed 294 tests and 12 subtests. AppTest coverage exercises the Overview, Calculator, Demonstration, practice workflows, Results, and session-management paths. Headless Chrome rendered the Overview and the captured page was inspected. No successful live-provider run is claimed. These checks establish bounded software validation, not controlled experimental readiness.
+The source commit passed 272 tests and 12 subtests in the parent repository. The 273-test companion count recorded before Handoff 3C is a historical snapshot. The Handoff 3C clean-environment suite passed 294 tests and 12 subtests.
+
+For baseline commit [`89553d4`](https://github.com/bryanhurricane/synthetic-work-economics-lab/actions/runs/52232696218), GitHub Actions passed all nine Python 3.11–3.13 jobs on Linux, macOS, and Windows, and the exact-lock CPython 3.13 / macOS job. These jobs ran the regression suite and compile checks; they do not verify native deployment or identical wheels across platforms.
+
+An automated 24-case development-fixture rehearsal then completed with live local Gemma 3 4B inference: 12 cases per workflow in ABBA block order, with one model attempt for each agent-assisted case. AppTest exercised the production reviewer and lifecycle UI. Headless Chrome verified the scored workspace and downloaded the reproducibility export. The rehearsal was scripted software validation, not a human-workflow evaluation. The scripted reviewer left a model-added line uncorrected in one case, producing one incorrect escalation against the development reference. All 12 behavioral assessments were incomplete, reviewer timing included interrupted intervals, and complete workflow economics were unavailable. Rehearsal artifacts remain outside the repository. None of these observations are formal experimental findings.
 
 ## Known limitations and pending prerequisites
 
-- Docker execution and native Windows/Linux operation are not verified in this companion environment. ARM64 Docker execution is not claimed.
+- Docker execution and native Windows/Linux deployment are not verified in this companion environment. CI test and compile success does not establish native deployment. ARM64 Docker execution is not claimed.
 - No formal evaluation artifacts are present or generated. Evaluation lifecycle actions remain coordinator-gated; this repository state does not represent an authorized freeze or run.
-- Researcher approval of matching/materiality criteria and an explicit model/configuration choice remain separate gates. No freeze is declared.
-- Practice references and scripted demonstrations support software validation only. Their timings and outcomes are not experimental findings.
+- The researcher reports that all thirteen methodology decisions are complete. The development rehearsal did not access or modify the separate formal preparation record; its incomplete behavioral assessments do not verify those approvals. No freeze is declared.
+- Practice references, scripted demonstrations, and the development rehearsal support software validation only. Their scripted timings and outcomes are not experimental findings. The one uncorrected extra model-added line requires additional reviewer-path validation before treating the rehearsal as an acceptance pass.
 
 ## Standalone maintenance note
 

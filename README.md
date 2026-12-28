@@ -6,7 +6,7 @@
 >
 > This laboratory is an open, independently developed research environment for exploring the economics of dependable agent-assisted work. The practice workflows, illustrative calculator, and assurance mechanisms are available for exploration, reproduction, and community feedback.
 >
-> The controlled experiment has not yet been executed. Practice observations do not constitute formal experimental findings. A versioned research release and associated reproducibility artifacts are planned following controlled execution and analysis.
+> The controlled experiment has not been executed, and this repository contains no formal experimental findings. An automated 24-case development-fixture rehearsal completed with live local Gemma 3 4B inference; it validated software workflow and lifecycle behavior, not human performance or comparative economics. Behavioral assessments were incomplete, reviewer timing was interrupted, and complete workflow economics remain unavailable. See the readiness checklist for the limits and remaining acceptance work.
 
 This standalone laboratory explores when an agent-assisted workflow can produce dependable operational work more economically than a manual alternative. Its unit of interest is correctly dispositioned work: an invoice accepted when it is supportable, or escalated when it requires further review.
 
@@ -16,7 +16,7 @@ The research question remains open: **Under what conditions does an agent-assist
 
 ## Quick start
 
-The project metadata requires Python 3.11 or newer. The checked dependency lock was resolved and tested with CPython 3.13 on macOS arm64; the pins can be used elsewhere when compatible wheels are available, but other platforms and Python versions are not yet validated. Create and activate a virtual environment:
+The project metadata requires Python 3.11 or newer. GitHub Actions has validated the test and compile jobs on Python 3.11–3.13 across Linux, macOS, and Windows. The exact dependency lock was separately verified on CPython 3.13 / macOS; this does not establish identical binary wheels across platforms. Create and activate a virtual environment:
 
 ```bash
 python3 -m venv .venv
@@ -61,6 +61,8 @@ Install Ollama using its [official downloads](https://ollama.com/download) and O
 
 Practice runtime settings can explicitly set a context window and seed; a configured seed of `0` is preserved. Ollama's records do not confirm effective values for these settings, so requested values remain distinct from runtime-confirmed settings. For an isolated controlled-workspace development check, start the app with `SWE_ENABLE_DEVELOPMENT_FIXTURE_UI=1` and `SWE_ENABLE_DEVELOPMENT_LIVE_PROVIDER=1`. The local Evaluation workspace then allows an explicit installed-model and digest selection. This creates only a `development_fixture` run and makes no model downloads. It is not a formal model approval or experimental run.
 
+The software-only development rehearsal completed all 24 assigned fixtures in the protocol's ABBA block order, with 12 cases per workflow and 12 live Gemma 3 4B attempts. Streamlit AppTest exercised case entry, review, and lifecycle controls; Chrome verified the scored workspace and downloaded the reproducibility export. The scripted reviewer left one model-added line uncorrected, resulting in one incorrect escalation against the development reference. All 12 behavioral assessments were marked incomplete. Interrupted scripted timer intervals left total workflow cost and cost per correctly dispositioned outcome unavailable. These are software-validation observations, not human-workflow measurements or formal experimental findings. The rehearsal did not access or modify the separate formal preparation record.
+
 Token prices and local compute allocations are optional economic assumptions. They are not provider invoices. Unknown telemetry remains unknown, and a configured zero remains distinct from an unavailable value.
 
 ## Dependency lock and verification
@@ -87,7 +89,7 @@ docker run --rm -p 127.0.0.1:8501:8501 \
   synthetic-work-economics-lab
 ```
 
-Docker Desktop provides `host.docker.internal` on macOS and Windows. On Linux, host access may require `--add-host=host.docker.internal:host-gateway`. Ollama runs separately from this container. The CI matrix checks Python 3.11–3.13 on Linux, macOS, and Windows. The exact dependency lock is resolved for CPython 3.13 / macOS arm64 and is verified in its dedicated CI job; cross-platform wheel identity is not claimed. Docker runtime and ARM64 execution still require validation on the target platform.
+Docker Desktop provides `host.docker.internal` on macOS and Windows. On Linux, host access may require `--add-host=host.docker.internal:host-gateway`. Ollama runs separately from this container. All nine CI matrix jobs for Python 3.11–3.13 on Linux, macOS, and Windows, plus the exact-lock CPython 3.13 / macOS job, passed for baseline commit [`89553d4`](https://github.com/bryanhurricane/synthetic-work-economics-lab/actions/runs/52232696218). Cross-platform wheel identity is not claimed. Docker runtime and ARM64 execution still require validation on the target platform.
 
 ## Research method and boundaries
 
@@ -102,7 +104,7 @@ The implementation keeps distinct measures for:
 - Human effort, provider execution, tokens, duration, and inference-cost completeness.
 - Workflow cost, cost per outcome, and financial exposure.
 
-Reference agreement is not independent operational assurance. Financial exposure is reported separately from workflow cost and is not realized loss. The behavioral materiality criteria and selected matching/configuration decisions remain subject to researcher approval. No methodological freeze has been declared.
+Reference agreement is not independent operational assurance. Financial exposure is reported separately from workflow cost and is not realized loss. The researcher reports completion of the thirteen methodology decisions; this development rehearsal did not access or verify their formal preparation records. Its own behavioral assessments remained incomplete. No methodological freeze has been declared.
 
 See [the pre-execution experiment protocol](docs/experiment-protocol.md) for the governing design. See [the lab architecture](docs/architecture.md), [economic measurement guide](docs/economics.md), and [deployment guide](docs/deployment.md) for implementation and operating details.
 
