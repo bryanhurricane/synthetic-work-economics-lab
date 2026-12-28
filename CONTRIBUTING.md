@@ -9,6 +9,8 @@ Contributions that improve reproducibility, measurement clarity, and safe practi
 - Critical review of economic assumptions, uncertainty, and measurement limits.
 - Exploration of whether the framework applies to other operational domains.
 
+For hosted-model contributions, see the [provider extension proposal](docs/provider-extension.md). Start with isolated mock tests and Practice; hosted providers remain outside the current controlled experiment.
+
 Practice observations and software tests must be labeled as practice evidence. They are not controlled experimental findings and must not be presented as such.
 
 Changes to scoring, behavioral materiality, matching criteria, case composition, execution order, or other experimental methodology must be easy to identify in the proposed change and remain subject to researcher approval. Preserve the existing experimental baseline when proposing an extension; describe the proposed deviation and its effect rather than silently changing the protocol.
