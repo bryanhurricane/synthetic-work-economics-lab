@@ -3002,12 +3002,31 @@ def _render_evaluation_workspace(st) -> None:
         st.markdown("#### Record one researcher decision")
         decision_id = st.selectbox("Decision to record", RESEARCH_DECISIONS, format_func=lambda value: value.replace("_", " ").title(), key=f"evaluation-decision-{record.run_id}")
         prior = record.approvals.get(decision_id, {})
-        verdict = st.selectbox("Researcher decision", ["Pending", "Approve", "No-go"], index=1 if prior.get("approved") is True else 2 if prior.get("approved") is False else 0, key=f"evaluation-verdict-{record.run_id}-{decision_id}")
-        actor = st.text_input("Researcher name", key=f"evaluation-actor-{record.run_id}-{decision_id}")
-        rationale = st.text_area("Rationale and scope", key=f"evaluation-rationale-{record.run_id}-{decision_id}")
-        evidence_locator = st.text_input("Evidence or decision record locator", key=f"evaluation-evidence-{record.run_id}-{decision_id}")
-        default_value = '{"top_level_categories":{"routine":8,"discrepancy_signals":8,"exceptions":8},"operational_case_types":{"routine":8,"benign_discrepancy":4,"material_discrepancy":4,"exception":8}}' if decision_id == "population_and_design" else ""
-        approved_value_text = st.text_area("Approved value or setting (JSON, optional)", value=default_value, key=f"evaluation-approved-value-{record.run_id}-{decision_id}")
+        prior_exists = bool(prior)
+        verdict_options = ["Pending", "Approve", "No-go"]
+        saved_verdict = "Approve" if prior.get("approved") is True else "No-go" if prior.get("approved") is False else "Pending"
+        verdict = st.selectbox(
+            "Researcher decision", verdict_options, index=verdict_options.index(saved_verdict),
+            key=f"evaluation-verdict-{record.run_id}-{decision_id}",
+        )
+        actor = st.text_input(
+            "Researcher name", value=prior.get("actor", ""),
+            key=f"evaluation-actor-{record.run_id}-{decision_id}",
+        )
+        rationale = st.text_area(
+            "Rationale and scope", value=prior.get("rationale", ""),
+            key=f"evaluation-rationale-{record.run_id}-{decision_id}",
+        )
+        evidence_locator = st.text_input(
+            "Evidence or decision record locator", value=prior.get("evidence_locator", ""),
+            key=f"evaluation-evidence-{record.run_id}-{decision_id}",
+        )
+        proposal_default = '{"top_level_categories":{"routine":8,"discrepancy_signals":8,"exceptions":8},"operational_case_types":{"routine":8,"benign_discrepancy":4,"material_discrepancy":4,"exception":8}}' if decision_id == "population_and_design" else ""
+        approved_value_default = json.dumps(prior.get("approved_value"), ensure_ascii=False, sort_keys=True) if prior_exists else proposal_default
+        approved_value_text = st.text_area(
+            "Approved value or setting (JSON, optional)", value=approved_value_default,
+            key=f"evaluation-approved-value-{record.run_id}-{decision_id}",
+        )
         approved_value = None
         value_valid = True
         if approved_value_text.strip():
@@ -3016,7 +3035,43 @@ def _render_evaluation_workspace(st) -> None:
             except json.JSONDecodeError:
                 value_valid = False
                 st.error("Approved value must be valid JSON.")
-        can_save = bool(actor.strip() and rationale.strip() and evidence_locator.strip() and verdict in {"Approve", "No-go"} and value_valid)
+        clear_confirmation = True
+        if prior_exists and prior.get("approved_value") is not None and not approved_value_text.strip():
+            clear_confirmation = st.checkbox(
+                "Confirm clearing the saved approved value",
+                key=f"evaluation-clear-value-confirm-{record.run_id}-{decision_id}",
+            )
+            st.warning("This saved decision has an approved value. Clearing it requires explicit confirmation.")
+        current_decision = {
+            "approved": verdict == "Approve",
+            "actor": actor.strip(),
+            "rationale": rationale.strip(),
+            "evidence_locator": evidence_locator.strip(),
+            "approved_value": approved_value,
+        }
+        saved_decision = {
+            "approved": prior.get("approved"),
+            "actor": prior.get("actor", ""),
+            "rationale": prior.get("rationale", ""),
+            "evidence_locator": prior.get("evidence_locator", ""),
+            "approved_value": prior.get("approved_value"),
+        }
+        decision_is_dirty = current_decision != saved_decision if prior_exists else bool(
+            actor.strip() or rationale.strip() or evidence_locator.strip()
+            or verdict != "Pending"
+            or (approved_value_text.strip() and approved_value_text != proposal_default)
+        )
+        if prior_exists:
+            st.caption(
+                f"Saved decision: {saved_verdict} · recorded {prior.get('recorded_at_utc', 'time unavailable')}. "
+                + ("Unsaved edits are present; the saved record remains unchanged until you save." if decision_is_dirty else "The displayed fields match the saved record.")
+            )
+        elif decision_is_dirty:
+            st.caption("Unsaved decision draft. It is not persisted until you save it.")
+        can_save = bool(
+            actor.strip() and rationale.strip() and evidence_locator.strip()
+            and verdict in {"Approve", "No-go"} and value_valid and clear_confirmation
+        )
         if st.button("Save researcher decision", key=f"evaluation-save-decision-{record.run_id}-{decision_id}", disabled=not can_save):
             try:
                 updated, _ = coordinator.transition(
@@ -3024,10 +3079,13 @@ def _render_evaluation_workspace(st) -> None:
                     actor=actor, approved=verdict == "Approve", rationale=rationale,
                     evidence_locator=evidence_locator, approved_value=approved_value,
                 )
-                st.success(f"Decision recorded. {len(updated.readiness_issues())} readiness decisions remain.")
+                st.session_state[f"evaluation-save-confirmation-{record.run_id}"] = decision_id
                 st.rerun()
-            except (ValueError, LifecycleError) as exc:
+            except (OSError, ValueError, LifecycleError) as exc:
                 st.error(f"Decision was not saved: {exc}")
+        saved_this_decision = st.session_state.get(f"evaluation-save-confirmation-{record.run_id}") == decision_id
+        if saved_this_decision and prior_exists and not decision_is_dirty:
+            st.success(f"Decision saved and restored from the lifecycle record · {prior.get('recorded_at_utc', 'time unavailable')}. {len(record.readiness_issues())} readiness decisions remain.")
     else:
         if development_ui_run:
             st.info("This development fixture contains automated approval-shaped test records. They are not researcher decisions, methodology approvals, or authority to freeze or execute the experiment.")

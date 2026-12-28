@@ -1566,4 +1566,87 @@ def test_evaluation_decision_table_formats_structured_values_without_mutating_pe
     assert all(isinstance(value, str) for row in completed_rows for value in row.values())
 
 
+def test_evaluation_approval_editor_restores_saved_fields_across_navigation_and_restart(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from synthetic_work_economics.experiments.invoice_processing.evaluation_lifecycle import EvaluationLifecycle
+
+    evaluations = tmp_path / "isolated-approval-editor"
+    monkeypatch.setenv("SWE_EVALUATION_DIR", str(evaluations))
+    monkeypatch.setenv("SWE_WORKBENCH_DIR", str(tmp_path / "isolated-workbench"))
+    monkeypatch.setenv("SWE_PUBLIC_MODE", "0")
+    monkeypatch.setenv("SWE_DEMONSTRATION_ONLY", "0")
+    monkeypatch.setenv("SWE_OLLAMA_BASE_URL", "http://127.0.0.1:1")
+
+    store = app.EvaluationStore(evaluations)
+    record = EvaluationLifecycle.new("isolated-approval-restoration-fixture")
+    store.create(record)
+    decision = "request_and_runtime_configuration"
+    structured = {"timeout_seconds": 180, "seed": 0, "context_window": None, "temperature": 0}
+    key = lambda name: f"evaluation-{name}-{record.run_id}-{decision}"
+    rendered = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+    rendered.button(key="overview-open-evaluation-locked").click().run()
+    assert not any("Unsaved decision draft" in item.value for item in rendered.caption)
+    rendered.selectbox(key=f"evaluation-decision-{record.run_id}").set_value(decision).run()
+    rendered.selectbox(key=key("verdict")).set_value("Approve").run()
+    rendered.text_input(key=key("actor")).set_value("Researcher Fixture").run()
+    rendered.text_area(key=key("rationale")).set_value("Approved timeout and explicit zero seed for this test.").run()
+    rendered.text_input(key=key("evidence")).set_value("isolated evidence locator").run()
+    rendered.text_area(key=key("approved-value")).set_value(json.dumps(structured)).run()
+    assert any("Unsaved decision draft" in item.value for item in rendered.caption)
+    rendered.button(key=f"evaluation-save-decision-{record.run_id}-{decision}").click().run()
+    assert not list(rendered.exception), [item.value for item in rendered.exception]
+    saved = app.EvaluationStore(evaluations).load(record.run_id).approvals[decision]
+    assert saved["approved"] is True
+    assert saved["actor"] == "Researcher Fixture"
+    assert saved["rationale"] == "Approved timeout and explicit zero seed for this test."
+    assert saved["evidence_locator"] == "isolated evidence locator"
+    assert saved["approved_value"] == structured
+    assert saved["recorded_at_utc"]
+    assert any("Decision saved and restored" in item.value for item in rendered.success)
+
+    # Leave the workspace, return, and switch away and back to the same decision.
+    rendered.radio(key="workspace-mode").set_value("Overview").run()
+    rendered.button(key="overview-open-evaluation-locked").click().run()
+    rendered.selectbox(key=f"evaluation-decision-{record.run_id}").set_value("population_and_design").run()
+    rendered.selectbox(key=f"evaluation-decision-{record.run_id}").set_value(decision).run()
+    assert rendered.text_input(key=key("actor")).value == "Researcher Fixture"
+    assert rendered.text_area(key=key("rationale")).value == "Approved timeout and explicit zero seed for this test."
+    assert rendered.text_input(key=key("evidence")).value == "isolated evidence locator"
+    assert json.loads(rendered.text_area(key=key("approved-value")).value) == structured
+
+    # Edits are presented as unsaved and clearing a saved value requires explicit confirmation.
+    rendered.text_area(key=key("rationale")).set_value("Uncommitted edit").run()
+    assert any("Unsaved edits are present" in item.value for item in rendered.caption)
+    rendered.text_area(key=key("approved-value")).set_value("").run()
+    assert rendered.button(key=f"evaluation-save-decision-{record.run_id}-{decision}").disabled
+    assert not rendered.checkbox(key=f"evaluation-clear-value-confirm-{record.run_id}-{decision}").value
+    assert app.EvaluationStore(evaluations).load(record.run_id).approvals[decision] == saved
+
+    # A new AppTest instance has fresh widget state and restores from disk like an application restart.
+    restarted = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+    restarted.button(key="overview-open-evaluation-locked").click().run()
+    restarted.selectbox(key=f"evaluation-decision-{record.run_id}").set_value(decision).run()
+    assert restarted.text_input(key=key("actor")).value == "Researcher Fixture"
+    assert restarted.text_area(key=key("rationale")).value == saved["rationale"]
+    assert restarted.text_input(key=key("evidence")).value == saved["evidence_locator"]
+    assert json.loads(restarted.text_area(key=key("approved-value")).value) == structured
+
+    # Storage errors must never be presented as a successful save.
+    other_decision = "economic_cost_assumptions"
+    restarted.selectbox(key=f"evaluation-decision-{record.run_id}").set_value(other_decision).run()
+    restarted.selectbox(key=f"evaluation-verdict-{record.run_id}-{other_decision}").set_value("Approve").run()
+    restarted.text_input(key=f"evaluation-actor-{record.run_id}-{other_decision}").set_value("Researcher Fixture").run()
+    restarted.text_area(key=f"evaluation-rationale-{record.run_id}-{other_decision}").set_value("Failure path fixture").run()
+    restarted.text_input(key=f"evaluation-evidence-{record.run_id}-{other_decision}").set_value("isolated failure locator").run()
+    original_transition = app.EvaluationCoordinator.transition
+    def fail_save(self, *args, **kwargs):
+        raise OSError("isolated storage failure")
+    monkeypatch.setattr(app.EvaluationCoordinator, "transition", fail_save)
+    restarted.button(key=f"evaluation-save-decision-{record.run_id}-{other_decision}").click().run()
+    monkeypatch.setattr(app.EvaluationCoordinator, "transition", original_transition)
+    assert any("Decision was not saved: isolated storage failure" in item.value for item in restarted.error)
+    assert not any("Decision saved and restored" in item.value for item in restarted.success)
+    assert other_decision not in app.EvaluationStore(evaluations).load(record.run_id).approvals
+
+
 if __name__ == "__main__": unittest.main()
